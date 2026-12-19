@@ -1,8 +1,10 @@
 package com.example.factions;
 
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.storage.DimensionDataStorage;
 
@@ -15,12 +17,33 @@ public class CitySavedData extends SavedData {
 
     private final Map<String, City> cities = new HashMap<>();
 
+    // Индекс "чанк -> город". Нужен, потому что cityAt вызывается очень часто
+    // (каждый тик жидкости, каждый клик). Перестраивается лениво после любого setDirty().
+    private final Map<Long, City> chunkIndex = new HashMap<>();
+    private boolean indexValid = false;
+
     public static CitySavedData get(ServerLevel level) {
         DimensionDataStorage storage = level.getDataStorage();
         return storage.computeIfAbsent(
                 new SavedData.Factory<>(CitySavedData::new, CitySavedData::load),
                 ID
         );
+    }
+
+    @Override
+    public void setDirty(boolean dirty) {
+        if (dirty) indexValid = false;
+        super.setDirty(dirty);
+    }
+
+    private void rebuildIndex() {
+        chunkIndex.clear();
+        for (City city : cities.values()) {
+            for (long chunk : city.claimedChunks) {
+                chunkIndex.put(chunk, city);
+            }
+        }
+        indexValid = true;
     }
 
     public boolean exists(String name) {
@@ -43,11 +66,9 @@ public class CitySavedData extends SavedData {
         setDirty();
     }
 
-    public City cityAt(net.minecraft.world.level.ChunkPos pos) {
-        for (City city : cities.values()) {
-            if (city.owns(pos)) return city;
-        }
-        return null;
+    public City cityAt(ChunkPos pos) {
+        if (!indexValid) rebuildIndex();
+        return chunkIndex.get(pos.toLong());
     }
 
     public City cityOf(UUID player) {
@@ -57,7 +78,7 @@ public class CitySavedData extends SavedData {
         return null;
     }
 
-    private static CitySavedData load(CompoundTag tag, net.minecraft.core.HolderLookup.Provider provider) {
+    private static CitySavedData load(CompoundTag tag, HolderLookup.Provider provider) {
         CitySavedData data = new CitySavedData();
         ListTag list = tag.getList("cities", 10);
         for (int i = 0; i < list.size(); i++) {
@@ -68,7 +89,7 @@ public class CitySavedData extends SavedData {
     }
 
     @Override
-    public CompoundTag save(CompoundTag tag, net.minecraft.core.HolderLookup.Provider provider) {
+    public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
         ListTag list = new ListTag();
         for (City city : cities.values()) {
             list.add(city.save());

@@ -6,23 +6,32 @@ import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.EntityMountEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
+/** Ограничения по фракциям, баффы, границы территорий, команды /faction. */
 @EventBusSubscriber(modid = FactionsMod.MODID)
 public class FactionEventHandler {
+
+    // ---------- запреты чужой фракции ----------
 
     @SubscribeEvent
     public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        checkCityAccess(event, player, event.getPos());
-        if (event.isCanceled()) return;
-
         ResourceLocation id = BuiltInRegistries.BLOCK.getKey(event.getLevel().getBlockState(event.getPos()).getBlock());
         if (!FactionManager.canUse(player, id)) {
             event.setCanceled(true);
@@ -40,88 +49,16 @@ public class FactionEventHandler {
         }
     }
 
-       @SubscribeEvent
+    @SubscribeEvent
     public static void onBlockPlace(BlockEvent.EntityPlaceEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        checkCityAccess(event, player, event.getPos());
-        if (event.isCanceled()) return;
-
         ResourceLocation id = BuiltInRegistries.BLOCK.getKey(event.getPlacedBlock().getBlock());
         if (!FactionManager.canUse(player, id)) {
             event.setCanceled(true);
             blockedMessage(player, id);
         }
     }
-    
-        @SubscribeEvent
-    public static void onCityBlockBreak(net.neoforged.neoforge.event.level.BlockEvent.BreakEvent event) {
-        if (!(event.getPlayer() instanceof ServerPlayer player)) return;
-        checkCityAccess(event, player, event.getPos());
-    }
 
-      private static <T extends net.neoforged.bus.api.Event & net.neoforged.bus.api.ICancellableEvent> void checkCityAccess(T event, ServerPlayer player, net.minecraft.core.BlockPos pos) {
-        net.minecraft.server.level.ServerLevel level = (net.minecraft.server.level.ServerLevel) player.level();
-        net.minecraft.world.level.ChunkPos chunk = new net.minecraft.world.level.ChunkPos(pos);
-        City city = CityManager.cityAt(level, chunk);
-        if (city == null) return;
-        if (city.isMember(player.getUUID())) return;
-
-        event.setCanceled(true);
-        player.sendSystemMessage(Component.literal("Этот участок принадлежит городу «" + city.name + "»."));
-    }
-
-        @SubscribeEvent
-    public static void onExplosion(net.neoforged.neoforge.event.level.ExplosionEvent.Detonate event) {
-        if (!(event.getLevel() instanceof net.minecraft.server.level.ServerLevel level)) return;
-
-        event.getAffectedBlocks().removeIf(pos -> {
-            net.minecraft.world.level.ChunkPos chunk = new net.minecraft.world.level.ChunkPos(pos);
-            return CityManager.cityAt(level, chunk) != null;
-        });
-    }
-
-    private static final java.util.Map<java.util.UUID, String> LAST_ZONE = new java.util.HashMap<>();
-
-    @SubscribeEvent
-    public static void onZoneNotify(net.neoforged.neoforge.event.tick.PlayerTickEvent.Post event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        if (player.tickCount % 20 != 0) return;
-        if (!(player.level() instanceof net.minecraft.server.level.ServerLevel level)) return;
-
-        net.minecraft.world.level.ChunkPos chunk = new net.minecraft.world.level.ChunkPos(player.blockPosition());
-        City city = CityManager.cityAt(level, chunk);
-
-        String zone;
-        if (city != null) {
-            zone = "Город «" + city.name + "»";
-        } else {
-            Faction territory = TerritoryManager.territoryAt(player.getX(), player.getZ());
-            zone = territory != null ? "Территория «" + territory.displayName + "»" : "Нейтральный спаун";
-        }
-
-        String previous = LAST_ZONE.get(player.getUUID());
-        if (!zone.equals(previous)) {
-            LAST_ZONE.put(player.getUUID(), zone);
-            player.sendSystemMessage(Component.literal("Вы вошли: " + zone));
-        }
-    }
-
-        @SubscribeEvent
-    public static void onFluidSpread(net.neoforged.neoforge.event.level.BlockEvent.FluidPlaceBlockEvent event) {
-        if (!(event.getLevel() instanceof net.minecraft.server.level.ServerLevel level)) return;
-
-        net.minecraft.world.level.ChunkPos targetChunk = new net.minecraft.world.level.ChunkPos(event.getPos());
-        net.minecraft.world.level.ChunkPos sourceChunk = new net.minecraft.world.level.ChunkPos(event.getLiquidPos());
-
-        City targetCity = CityManager.cityAt(level, targetChunk);
-        if (targetCity == null) return;
-
-        City sourceCity = CityManager.cityAt(level, sourceChunk);
-        if (targetCity.equals(sourceCity)) return;
-
-        event.setCanceled(true);
-    }
-    
     @SubscribeEvent
     public static void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
@@ -133,7 +70,7 @@ public class FactionEventHandler {
     }
 
     @SubscribeEvent
-    public static void onMount(net.neoforged.neoforge.event.entity.EntityMountEvent event) {
+    public static void onMount(EntityMountEvent event) {
         if (!event.isMounting()) return;
         if (!(event.getEntityMounting() instanceof ServerPlayer player)) return;
         ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(event.getEntityBeingMounted().getType());
@@ -143,13 +80,14 @@ public class FactionEventHandler {
         }
     }
 
+    /** Раз в секунду выкидываем из рук/брони/курсов то, чем игрок пользоваться не может. */
     @SubscribeEvent
-    public static void onPlayerTick(net.neoforged.neoforge.event.tick.PlayerTickEvent.Post event) {
+    public static void onPlayerTick(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         if (player.tickCount % 20 != 0) return;
 
-        for (net.minecraft.world.InteractionHand hand : net.minecraft.world.InteractionHand.values()) {
-            net.minecraft.world.item.ItemStack held = player.getItemInHand(hand);
+        for (InteractionHand hand : InteractionHand.values()) {
+            ItemStack held = player.getItemInHand(hand);
             if (held.isEmpty()) continue;
 
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(held.getItem());
@@ -158,64 +96,62 @@ public class FactionEventHandler {
             if (!player.getInventory().add(held.copy())) {
                 player.drop(held.copy(), false);
             }
-            player.setItemInHand(hand, net.minecraft.world.item.ItemStack.EMPTY);
+            player.setItemInHand(hand, ItemStack.EMPTY);
             blockedMessage(player, id);
         }
 
-        for (net.minecraft.world.entity.EquipmentSlot slot : new net.minecraft.world.entity.EquipmentSlot[]{
-                net.minecraft.world.entity.EquipmentSlot.HEAD,
-                net.minecraft.world.entity.EquipmentSlot.CHEST,
-                net.minecraft.world.entity.EquipmentSlot.LEGS,
-                net.minecraft.world.entity.EquipmentSlot.FEET}) {
-            net.minecraft.world.item.ItemStack worn = player.getItemBySlot(slot);
+        for (EquipmentSlot slot : new EquipmentSlot[]{
+                EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+            ItemStack worn = player.getItemBySlot(slot);
             if (worn.isEmpty()) continue;
 
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(worn.getItem());
             if (FactionManager.canUse(player, id)) continue;
 
-            player.setItemSlot(slot, net.minecraft.world.item.ItemStack.EMPTY);
+            player.setItemSlot(slot, ItemStack.EMPTY);
             if (!player.getInventory().add(worn.copy())) {
                 player.drop(worn.copy(), false);
             }
             blockedMessage(player, id);
         }
 
-        if (net.neoforged.fml.ModList.get().isLoaded("curios")) {
+        if (ModList.get().isLoaded("curios")) {
             CuriosIntegration.enforce(player);
         }
     }
+
+    // ---------- баффы на своей территории ----------
+
+    @SubscribeEvent
+    public static void onFactionBuffs(PlayerTickEvent.Post event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (player.tickCount % 20 != 0) return;
+
+        Faction faction = FactionManager.get(player);
+        if (faction == null || !TerritoryManager.isInOwnTerritory(player)) return;
+
+        if (faction == Faction.STEAMPUNK) {
+            player.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 60, 1, false, false, true));
+        }
+        if (faction == Faction.NOVIZNA) {
+            NoviznaEnergyBuff.apply(player);
+        }
+        if (faction == Faction.MAGIC && ModList.get().isLoaded("ars_nouveau")) {
+            ArsNouveauManaBuff.apply(player);
+        }
+    }
+
+    // ---------- частицы на границах территорий ----------
 
     private static final double BORDER_VIEW_DISTANCE = 40.0;
     private static final double PARTICLE_STEP = 2.0;
     private static final double LINE_LENGTH = 30.0;
 
     @SubscribeEvent
-    public static void onFactionBuffs(net.neoforged.neoforge.event.tick.PlayerTickEvent.Post event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        if (player.tickCount % 20 != 0) return;
-
-        Faction faction = FactionManager.get(player);
-
-        if (faction == Faction.STEAMPUNK && TerritoryManager.isInOwnTerritory(player)) {
-            player.addEffect(new net.minecraft.world.effect.MobEffectInstance(
-                    net.minecraft.world.effect.MobEffects.HEALTH_BOOST, 60, 1, false, false, true));
-        }
-
-        if (faction == Faction.NOVIZNA && TerritoryManager.isInOwnTerritory(player)) {
-            NoviznaEnergyBuff.apply(player);
-        }
-
-        if (faction == Faction.MAGIC && TerritoryManager.isInOwnTerritory(player)
-                && net.neoforged.fml.ModList.get().isLoaded("ars_nouveau")) {
-            ArsNouveauManaBuff.apply(player);
-        }
-    }
-
-    @SubscribeEvent
-    public static void onBorderParticles(net.neoforged.neoforge.event.tick.PlayerTickEvent.Post event) {
+    public static void onBorderParticles(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         if (player.tickCount % 40 != 0) return;
-        if (!(player.level() instanceof net.minecraft.server.level.ServerLevel level)) return;
+        if (!(player.level() instanceof ServerLevel level)) return;
 
         double x = player.getX();
         double z = player.getZ();
@@ -261,10 +197,7 @@ public class FactionEventHandler {
         }
     }
 
-    @SubscribeEvent
-    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-        LAST_ZONE.remove(event.getEntity().getUUID());
-    }
+    // ---------- вход и команды ----------
 
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {

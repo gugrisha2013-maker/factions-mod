@@ -42,6 +42,9 @@ public class CityCommands {
                         .executes(ctx -> transfer(ctx.getSource(), EntityArgument.getPlayer(ctx, "target")))))
                 .then(Commands.literal("delete").executes(ctx -> delete(ctx.getSource())))
                 .then(Commands.literal("info").executes(ctx -> info(ctx.getSource())))
+                .then(Commands.literal("bypass")
+                    .requires(src -> src.hasPermission(2))
+                    .executes(ctx -> bypass(ctx.getSource())))
         );
     }
 
@@ -273,5 +276,12 @@ public class CityCommands {
                 + "Мэр: " + mayorName + "\n"
                 + "Жителей: " + city.members.size() + "\n"
                 + "Чанков: " + city.claimedChunks.size() + "/" + city.chunkLimit());
+    }
+
+    // Админский режим: игнорировать приваты (до перезапуска сервера)
+    private static int bypass(CommandSourceStack src) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        boolean on = CityProtection.toggleBypass(player.getUUID());
+        return ok(src, on ? "Режим обхода приватов ВКЛЮЧЁН." : "Режим обхода приватов выключен.");
     }
 }
