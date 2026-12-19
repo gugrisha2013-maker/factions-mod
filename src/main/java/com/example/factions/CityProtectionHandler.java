@@ -142,7 +142,6 @@ public class CityProtectionHandler {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         if (CityProtection.deny(player, target.blockPosition())) {
             event.setCanceled(true);
-            event.setCancellationResult(InteractionResult.PASS);
         }
     }
 
