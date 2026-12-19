@@ -20,6 +20,9 @@ public class FactionEventHandler {
     @SubscribeEvent
     public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        checkCityAccess(event, player, event.getPos());
+        if (event.isCanceled()) return;
+
         ResourceLocation id = BuiltInRegistries.BLOCK.getKey(event.getLevel().getBlockState(event.getPos()).getBlock());
         if (!FactionManager.canUse(player, id)) {
             event.setCanceled(true);
@@ -108,7 +111,7 @@ public class FactionEventHandler {
         if (!(event.getLevel() instanceof net.minecraft.server.level.ServerLevel level)) return;
 
         net.minecraft.world.level.ChunkPos targetChunk = new net.minecraft.world.level.ChunkPos(event.getPos());
-        net.minecraft.world.level.ChunkPos sourceChunk = new net.minecraft.world.level.ChunkPos(event.getFluidPos());
+        net.minecraft.world.level.ChunkPos sourceChunk = new net.minecraft.world.level.ChunkPos(event.getLiquidPos());
 
         City targetCity = CityManager.cityAt(level, targetChunk);
         if (targetCity == null) return;
@@ -202,7 +205,8 @@ public class FactionEventHandler {
             NoviznaEnergyBuff.apply(player);
         }
 
-        if (faction == Faction.MAGIC && TerritoryManager.isInOwnTerritory(player)) {
+        if (faction == Faction.MAGIC && TerritoryManager.isInOwnTerritory(player)
+                && net.neoforged.fml.ModList.get().isLoaded("ars_nouveau")) {
             ArsNouveauManaBuff.apply(player);
         }
     }
@@ -220,7 +224,7 @@ public class FactionEventHandler {
         double spawnRadius = FactionConfig.SPAWN_RADIUS.get();
         double dist = Math.sqrt(x * x + z * z);
 
-        if (Math.abs(dist - spawnRadius) < BORDER_VIEW_DISTANCE) {
+        if (spawnRadius > 0 && Math.abs(dist - spawnRadius) < BORDER_VIEW_DISTANCE) {
             double playerAngle = Math.atan2(z, x);
             double angularStep = PARTICLE_STEP / spawnRadius;
             double angularRange = LINE_LENGTH / spawnRadius;
@@ -255,6 +259,11 @@ public class FactionEventHandler {
                         px, y, pz, 1, 0, 0, 0, 0);
             }
         }
+    }
+
+    @SubscribeEvent
+    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        LAST_ZONE.remove(event.getEntity().getUUID());
     }
 
     @SubscribeEvent

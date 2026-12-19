@@ -12,6 +12,6 @@ public class FactionsMod {
 
     public FactionsMod(IEventBus modBus, ModContainer container) {
         FactionManager.register(modBus);
-        container.registerConfig(ModConfig.Type.SERVER, FactionConfig.SPEC);
+        container.registerConfig(ModConfig.Type.COMMON, FactionConfig.SPEC);
     }
 }

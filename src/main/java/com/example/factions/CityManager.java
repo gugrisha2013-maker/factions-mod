@@ -26,8 +26,12 @@ public class CityManager {
         return CitySavedData.get(level).cityAt(pos);
     }
 
-        public static City cityOf(ServerLevel level, UUID player) {
+    public static City cityOf(ServerLevel level, UUID player) {
         return CitySavedData.get(level).cityOf(player);
+    }
+
+    public static void delete(ServerLevel level, String name) {
+        CitySavedData.get(level).remove(name);
     }
 
     public static void markDirty(ServerLevel level) {
