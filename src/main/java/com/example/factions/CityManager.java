@@ -3,6 +3,7 @@ package com.example.factions;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
+import java.util.Collection;
 import java.util.UUID;
 
 public class CityManager {
@@ -20,6 +21,10 @@ public class CityManager {
 
     public static City get(ServerLevel level, String name) {
         return CitySavedData.get(level).get(name);
+    }
+
+    public static Collection<City> allCities(ServerLevel level) {
+        return CitySavedData.get(level).allCities();
     }
 
     public static City cityAt(ServerLevel level, ChunkPos pos) {

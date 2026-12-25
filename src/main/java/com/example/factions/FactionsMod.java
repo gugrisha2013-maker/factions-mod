@@ -12,6 +12,7 @@ public class FactionsMod {
 
     public FactionsMod(IEventBus modBus, ModContainer container) {
         FactionManager.register(modBus);
+        modBus.addListener(FactionConfig::onConfigEvent);
         container.registerConfig(ModConfig.Type.COMMON, FactionConfig.SPEC);
     }
 }

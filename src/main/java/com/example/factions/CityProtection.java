@@ -18,7 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Единое место правил приватов. Правило простое: в чужом городе можно только
- * ходить, смотреть и драться (игроки и враждебные мобы). Всё остальное запрещено.
+ * ходить, смотреть и драться (игроки и враждебные мобы).
+ * Жители и доверенные игроки (/trust) имеют полный доступ.
  * Города существуют только в обычном мире.
  */
 public final class CityProtection {
@@ -41,11 +42,11 @@ public final class CityProtection {
         return CityManager.cityAt(serverLevel, new ChunkPos(pos));
     }
 
-    /** Город в этой точке, если игрок там чужой (и не в режиме bypass). Иначе null. */
+    /** Город в этой точке, если игрок там чужой (не житель, не доверенный, не bypass). Иначе null. */
     public static City foreignCity(ServerPlayer player, BlockPos pos) {
         City city = cityAt(player.level(), pos);
         if (city == null) return null;
-        if (city.isMember(player.getUUID())) return null;
+        if (city.isMemberOrTrusted(player.getUUID())) return null;
         if (BYPASS.contains(player.getUUID())) return null;
         return city;
     }

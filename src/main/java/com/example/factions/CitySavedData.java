@@ -8,7 +8,10 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.storage.DimensionDataStorage;
 
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -17,8 +20,7 @@ public class CitySavedData extends SavedData {
 
     private final Map<String, City> cities = new HashMap<>();
 
-    // Индекс "чанк -> город". Нужен, потому что cityAt вызывается очень часто
-    // (каждый тик жидкости, каждый клик). Перестраивается лениво после любого setDirty().
+    // Индекс "чанк -> город". Перестраивается лениво после любого setDirty().
     private final Map<Long, City> chunkIndex = new HashMap<>();
     private boolean indexValid = false;
 
@@ -47,23 +49,27 @@ public class CitySavedData extends SavedData {
     }
 
     public boolean exists(String name) {
-        return cities.containsKey(name.toLowerCase());
+        return cities.containsKey(name.toLowerCase(Locale.ROOT));
     }
 
     public City get(String name) {
-        return cities.get(name.toLowerCase());
+        return cities.get(name.toLowerCase(Locale.ROOT));
     }
 
     public City create(String name, UUID mayor) {
         City city = new City(name, mayor);
-        cities.put(name.toLowerCase(), city);
+        cities.put(name.toLowerCase(Locale.ROOT), city);
         setDirty();
         return city;
     }
 
     public void remove(String name) {
-        cities.remove(name.toLowerCase());
+        cities.remove(name.toLowerCase(Locale.ROOT));
         setDirty();
+    }
+
+    public Collection<City> allCities() {
+        return Collections.unmodifiableCollection(cities.values());
     }
 
     public City cityAt(ChunkPos pos) {
@@ -83,7 +89,7 @@ public class CitySavedData extends SavedData {
         ListTag list = tag.getList("cities", 10);
         for (int i = 0; i < list.size(); i++) {
             City city = City.load(list.getCompound(i));
-            data.cities.put(city.name.toLowerCase(), city);
+            data.cities.put(city.name.toLowerCase(Locale.ROOT), city);
         }
         return data;
     }

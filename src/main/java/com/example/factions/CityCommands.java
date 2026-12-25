@@ -3,23 +3,30 @@ package com.example.factions;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
 public class CityCommands {
 
-    // Приглашения: кого пригласили -> название города
+    // Приглашения: кого пригласили -> название города (можно приглашать из любой фракции!)
     private static final Map<UUID, String> INVITES = new HashMap<>();
+    // Кулдаун /city home (мс)
+    private static final Map<UUID, Long> HOME_COOLDOWN = new HashMap<>();
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(
@@ -42,15 +49,38 @@ public class CityCommands {
                         .executes(ctx -> transfer(ctx.getSource(), EntityArgument.getPlayer(ctx, "target")))))
                 .then(Commands.literal("delete").executes(ctx -> delete(ctx.getSource())))
                 .then(Commands.literal("info").executes(ctx -> info(ctx.getSource())))
+                .then(Commands.literal("list").executes(ctx -> list(ctx.getSource())))
+                .then(Commands.literal("map").executes(ctx -> map(ctx.getSource())))
+                .then(Commands.literal("border").executes(ctx -> border(ctx.getSource())))
+                .then(Commands.literal("sethome").executes(ctx -> setHome(ctx.getSource())))
+                .then(Commands.literal("home").executes(ctx -> home(ctx.getSource())))
+                .then(Commands.literal("trust")
+                    .then(Commands.argument("target", EntityArgument.player())
+                        .executes(ctx -> trust(ctx.getSource(), EntityArgument.getPlayer(ctx, "target")))))
+                .then(Commands.literal("untrust")
+                    .then(Commands.argument("target", EntityArgument.player())
+                        .executes(ctx -> untrust(ctx.getSource(), EntityArgument.getPlayer(ctx, "target")))))
+                .then(Commands.literal("trusted").executes(ctx -> listTrusted(ctx.getSource())))
                 .then(Commands.literal("bypass")
                     .requires(src -> src.hasPermission(2))
                     .executes(ctx -> bypass(ctx.getSource())))
+        );
+
+        // Короткие алиасы /trust и /untrust
+        dispatcher.register(
+            Commands.literal("trust")
+                .then(Commands.argument("target", EntityArgument.player())
+                    .executes(ctx -> trust(ctx.getSource(), EntityArgument.getPlayer(ctx, "target"))))
+        );
+        dispatcher.register(
+            Commands.literal("untrust")
+                .then(Commands.argument("target", EntityArgument.player())
+                    .executes(ctx -> untrust(ctx.getSource(), EntityArgument.getPlayer(ctx, "target"))))
         );
     }
 
     // ---------- помощники ----------
 
-    // Данные городов всегда берём из обычного мира, чтобы они были одни на весь сервер
     private static ServerLevel data(CommandSourceStack src) {
         return src.getServer().overworld();
     }
@@ -65,7 +95,11 @@ public class CityCommands {
         return 1;
     }
 
-    // Возвращает город игрока, если он мэр. Иначе пишет ошибку и возвращает null
+    private static String playerName(MinecraftServer server, UUID id) {
+        ServerPlayer sp = server.getPlayerList().getPlayer(id);
+        return sp != null ? sp.getName().getString() : id.toString().substring(0, 8) + "…";
+    }
+
     private static City mayorCity(CommandSourceStack src, ServerPlayer player) {
         City city = CityManager.cityOf(data(src), player.getUUID());
         if (city == null) {
@@ -79,7 +113,7 @@ public class CityCommands {
         return city;
     }
 
-    // ---------- команды ----------
+    // ---------- создание и чанки ----------
 
     private static int create(CommandSourceStack src, String name) throws CommandSyntaxException {
         ServerPlayer player = src.getPlayerOrException();
@@ -94,16 +128,30 @@ public class CityCommands {
         if (CityManager.exists(level, name)) {
             return fail(src, "Город с таким названием уже есть.");
         }
-        if (TerritoryManager.territoryAt(player.getX(), player.getZ()) == null) {
+
+        Faction territory = TerritoryManager.territoryAt(player.getX(), player.getZ());
+        if (territory == null) {
             return fail(src, "В круге спауна нельзя основать город.");
         }
+        if (FactionConfig.REQUIRE_OWN_TERRITORY_FOR_CITY.get()) {
+            Faction own = FactionManager.get(player);
+            if (own == null) {
+                return fail(src, "Сначала выбери фракцию: /faction choose <novizna|steampunk|magic>");
+            }
+            if (territory != own) {
+                return fail(src, "Город можно основать только на территории своей фракции («" + own.displayName + "»).");
+            }
+        }
+
         ChunkPos chunk = new ChunkPos(player.blockPosition());
         if (CityManager.cityAt(level, chunk) != null) {
             return fail(src, "Этот чанк уже принадлежит городу.");
         }
 
-        CityManager.create(level, name, player.getUUID(), chunk);
-        return ok(src, "Город «" + name + "» создан. Ты мэр. Чанк застолблён.");
+        City city = CityManager.create(level, name, player.getUUID(), chunk);
+        city.setHome(player.getX(), player.getY(), player.getZ());
+        CityManager.markDirty(level);
+        return ok(src, "Город «" + name + "» создан. Ты мэр. Чанк и точка /city home установлены.");
     }
 
     private static int claim(CommandSourceStack src) throws CommandSyntaxException {
@@ -115,15 +163,27 @@ public class CityCommands {
         if (player.level().dimension() != Level.OVERWORLD) {
             return fail(src, "Клеймить можно только в обычном мире.");
         }
-        if (TerritoryManager.territoryAt(player.getX(), player.getZ()) == null) {
+
+        Faction territory = TerritoryManager.territoryAt(player.getX(), player.getZ());
+        if (territory == null) {
             return fail(src, "В круге спауна нельзя клеймить чанки.");
         }
+        if (FactionConfig.REQUIRE_OWN_TERRITORY_FOR_CITY.get()) {
+            Faction own = FactionManager.get(player);
+            if (own == null || territory != own) {
+                return fail(src, "Клеймить можно только на территории своей фракции.");
+            }
+        }
+
         ChunkPos chunk = new ChunkPos(player.blockPosition());
         if (city.owns(chunk)) {
             return fail(src, "Этот чанк уже твой.");
         }
         if (CityManager.cityAt(level, chunk) != null) {
             return fail(src, "Этот чанк принадлежит другому городу.");
+        }
+        if (FactionConfig.REQUIRE_ADJACENT_CLAIM.get() && !city.isAdjacent(chunk)) {
+            return fail(src, "Новый чанк должен граничить с уже заклеймленным чанком города.");
         }
         if (city.claimedChunks.size() >= city.chunkLimit()) {
             return fail(src, "Лимит чанков исчерпан (" + city.chunkLimit() + ").");
@@ -148,9 +208,14 @@ public class CityCommands {
         }
 
         city.claimedChunks.remove(chunk.toLong());
+        if (city.hasHome && city.homeChunk().equals(chunk)) {
+            city.clearHome();
+        }
         CityManager.markDirty(data(src));
         return ok(src, "Чанк освобождён (" + city.claimedChunks.size() + "/" + city.chunkLimit() + ").");
     }
+
+    // ---------- состав города (приглашения из ЛЮБОЙ фракции разрешены) ----------
 
     private static int invite(CommandSourceStack src, ServerPlayer target) throws CommandSyntaxException {
         ServerPlayer player = src.getPlayerOrException();
@@ -188,6 +253,7 @@ public class CityCommands {
             return fail(src, "Этот город больше не существует.");
         }
 
+        city.trusted.remove(player.getUUID());
         city.members.add(player.getUUID());
         INVITES.remove(player.getUUID());
         CityManager.markDirty(level);
@@ -263,6 +329,108 @@ public class CityCommands {
         return ok(src, "Город «" + name + "» удалён.");
     }
 
+    // ---------- доверенные игроки (/trust, /untrust, /city trusted) ----------
+
+    private static int trust(CommandSourceStack src, ServerPlayer target) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        City city = mayorCity(src, player);
+        if (city == null) return 0;
+
+        if (target.getUUID().equals(player.getUUID())) {
+            return fail(src, "У тебя и так полный доступ.");
+        }
+        if (city.isMember(target.getUUID())) {
+            return fail(src, "Этот игрок уже житель твоего города.");
+        }
+        if (!city.trusted.add(target.getUUID())) {
+            return fail(src, "Этот игрок уже в списке доверенных.");
+        }
+
+        CityManager.markDirty(data(src));
+        target.sendSystemMessage(Component.literal(
+                "Тебе выдали доступ (/trust) в городе «" + city.name + "»: можно строить, ломать и открывать блоки.")
+                .withStyle(ChatFormatting.AQUA));
+        return ok(src, "Выдан доступ (/trust) игроку " + target.getName().getString() + " в городе «" + city.name + "».");
+    }
+
+    private static int untrust(CommandSourceStack src, ServerPlayer target) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        City city = mayorCity(src, player);
+        if (city == null) return 0;
+
+        if (!city.trusted.remove(target.getUUID())) {
+            return fail(src, "Этого игрока нет в списке доверенных.");
+        }
+
+        CityManager.markDirty(data(src));
+        target.sendSystemMessage(Component.literal(
+                "У тебя забрали доступ (/trust) в городе «" + city.name + "».")
+                .withStyle(ChatFormatting.YELLOW));
+        return ok(src, "Доступ отозван у игрока " + target.getName().getString() + ".");
+    }
+
+    private static int listTrusted(CommandSourceStack src) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        City city = CityManager.cityOf(data(src), player.getUUID());
+        if (city == null) {
+            return fail(src, "Ты не состоишь в городе.");
+        }
+        if (city.trusted.isEmpty()) {
+            return ok(src, "В городе «" + city.name + "» пока нет доверенных игроков. Выдать: /trust <ник>");
+        }
+        StringBuilder sb = new StringBuilder("Доверенные игроки «").append(city.name).append("»: ");
+        boolean first = true;
+        for (UUID id : city.trusted) {
+            if (!first) sb.append(", ");
+            sb.append(playerName(src.getServer(), id));
+            first = false;
+        }
+        return ok(src, sb.toString());
+    }
+
+    // ---------- точка дома города (/city sethome, /city home) ----------
+
+    private static int setHome(CommandSourceStack src) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        City city = mayorCity(src, player);
+        if (city == null) return 0;
+        if (player.level().dimension() != Level.OVERWORLD) {
+            return fail(src, "Точку дома города можно задать только в обычном мире.");
+        }
+        ChunkPos chunk = new ChunkPos(player.blockPosition());
+        if (!city.owns(chunk)) {
+            return fail(src, "Точку дома можно задать только внутри заклеймленного чанка города.");
+        }
+        city.setHome(player.getX(), player.getY(), player.getZ());
+        CityManager.markDirty(data(src));
+        return ok(src, "Точка /city home установлена!");
+    }
+
+    private static int home(CommandSourceStack src) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        ServerLevel overworld = data(src);
+        City city = CityManager.cityOf(overworld, player.getUUID());
+        if (city == null) {
+            return fail(src, "Ты не состоишь в городе.");
+        }
+        if (!city.hasHome) {
+            return fail(src, "Мэр ещё не задал точку дома: /city sethome");
+        }
+        long cdMs = FactionConfig.CITY_HOME_COOLDOWN_SECONDS.get() * 1000L;
+        long now = System.currentTimeMillis();
+        Long last = HOME_COOLDOWN.get(player.getUUID());
+        if (last != null && now - last < cdMs) {
+            long waitSec = (cdMs - (now - last) + 999) / 1000;
+            return fail(src, "Подожди ещё " + waitSec + " сек. до следующей телепортации.");
+        }
+
+        HOME_COOLDOWN.put(player.getUUID(), now);
+        player.teleportTo(overworld, city.homeX, city.homeY, city.homeZ, player.getYRot(), player.getXRot());
+        return ok(src, "Телепортация в город «" + city.name + "»!");
+    }
+
+    // ---------- инфо, список, карта, границы ----------
+
     private static int info(CommandSourceStack src) throws CommandSyntaxException {
         ServerPlayer player = src.getPlayerOrException();
         City city = CityManager.cityOf(data(src), player.getUUID());
@@ -270,15 +438,107 @@ public class CityCommands {
             return fail(src, "Ты не состоишь в городе.");
         }
 
-        ServerPlayer mayor = src.getServer().getPlayerList().getPlayer(city.mayor);
-        String mayorName = mayor != null ? mayor.getName().getString() : "не в сети";
+        String mayorName = playerName(src.getServer(), city.mayor);
         return ok(src, "Город «" + city.name + "»\n"
                 + "Мэр: " + mayorName + "\n"
-                + "Жителей: " + city.members.size() + "\n"
-                + "Чанков: " + city.claimedChunks.size() + "/" + city.chunkLimit());
+                + "Жителей: " + city.members.size() + " | Доверенных: " + city.trusted.size() + "\n"
+                + "Чанков: " + city.claimedChunks.size() + "/" + city.chunkLimit()
+                + " | Дом: " + (city.hasHome ? "задан (/city home)" : "не задан"));
     }
 
-    // Админский режим: игнорировать приваты (до перезапуска сервера)
+    private static int list(CommandSourceStack src) {
+        Collection<City> cities = CityManager.allCities(data(src));
+        if (cities.isEmpty()) {
+            return ok(src, "На сервере пока нет городов.");
+        }
+        StringBuilder sb = new StringBuilder("Города сервера (").append(cities.size()).append("):\n");
+        for (City c : cities) {
+            sb.append("• ").append(c.name)
+                    .append(" — жителей: ").append(c.members.size())
+                    .append(", доверенных: ").append(c.trusted.size())
+                    .append(", чанков: ").append(c.claimedChunks.size()).append('/').append(c.chunkLimit())
+                    .append('\n');
+        }
+        return ok(src, sb.toString().trim());
+    }
+
+    private static int map(CommandSourceStack src) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        if (player.level().dimension() != Level.OVERWORLD) {
+            return fail(src, "Карта городов доступна только в обычном мире.");
+        }
+        ServerLevel overworld = data(src);
+        ChunkPos center = new ChunkPos(player.blockPosition());
+        UUID id = player.getUUID();
+        int radius = 4; // 9x9
+
+        player.sendSystemMessage(Component.literal("Карта чанков (■ ты, + свой, T довер., X чужой, S спаун, · свободно):")
+                .withStyle(ChatFormatting.GRAY));
+        for (int dz = -radius; dz <= radius; dz++) {
+            MutableComponent row = Component.literal("");
+            for (int dx = -radius; dx <= radius; dx++) {
+                ChunkPos pos = new ChunkPos(center.x + dx, center.z + dz);
+                if (dx == 0 && dz == 0) {
+                    row.append(Component.literal("■ ").withStyle(ChatFormatting.YELLOW));
+                    continue;
+                }
+                City c = CityManager.cityAt(overworld, pos);
+                if (c != null) {
+                    if (c.isMember(id)) row.append(Component.literal("+ ").withStyle(ChatFormatting.GREEN));
+                    else if (c.isTrusted(id)) row.append(Component.literal("T ").withStyle(ChatFormatting.AQUA));
+                    else row.append(Component.literal("X ").withStyle(ChatFormatting.RED));
+                } else if (TerritoryManager.territoryAt((pos.x << 4) + 8.0, (pos.z << 4) + 8.0) == null) {
+                    row.append(Component.literal("S ").withStyle(ChatFormatting.WHITE));
+                } else {
+                    row.append(Component.literal("· ").withStyle(ChatFormatting.DARK_GRAY));
+                }
+            }
+            player.sendSystemMessage(row);
+        }
+        return 1;
+    }
+
+    private static int border(CommandSourceStack src) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        if (!(player.level() instanceof ServerLevel level) || level.dimension() != Level.OVERWORLD) {
+            return fail(src, "Границы городов видны только в обычном мире.");
+        }
+        ChunkPos center = new ChunkPos(player.blockPosition());
+        City target = CityManager.cityAt(level, center);
+        if (target == null) {
+            target = CityManager.cityOf(level, player.getUUID());
+        }
+        if (target == null) {
+            return fail(src, "Встань в город или вступи в него, чтобы увидеть границы.");
+        }
+
+        double y = player.getY() + 1.0;
+        int shown = 0;
+        for (long packed : target.claimedChunks) {
+            int cx = ChunkPos.getX(packed);
+            int cz = ChunkPos.getZ(packed);
+            if (Math.abs(cx - center.x) > 4 || Math.abs(cz - center.z) > 4) continue;
+            int minX = cx << 4;
+            int minZ = cz << 4;
+            if (!target.owns(new ChunkPos(cx, cz - 1))) drawEdge(level, player, minX, minZ, minX + 16, minZ, y);
+            if (!target.owns(new ChunkPos(cx, cz + 1))) drawEdge(level, player, minX, minZ + 16, minX + 16, minZ + 16, y);
+            if (!target.owns(new ChunkPos(cx - 1, cz))) drawEdge(level, player, minX, minZ, minX, minZ + 16, y);
+            if (!target.owns(new ChunkPos(cx + 1, cz))) drawEdge(level, player, minX + 16, minZ, minX + 16, minZ + 16, y);
+            shown++;
+        }
+        return ok(src, "Подсвечены границы «" + target.name + "» (чанков рядом: " + shown + ").");
+    }
+
+    private static void drawEdge(ServerLevel level, ServerPlayer player, int x1, int z1, int x2, int z2, double y) {
+        int steps = 8;
+        for (int i = 0; i <= steps; i++) {
+            double t = i / (double) steps;
+            double x = x1 + (x2 - x1) * t;
+            double z = z1 + (z2 - z1) * t;
+            level.sendParticles(player, ParticleTypes.HAPPY_VILLAGER, false, x, y, z, 1, 0, 0.2, 0, 0);
+        }
+    }
+
     private static int bypass(CommandSourceStack src) throws CommandSyntaxException {
         ServerPlayer player = src.getPlayerOrException();
         boolean on = CityProtection.toggleBypass(player.getUUID());

@@ -12,6 +12,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -49,15 +50,17 @@ public class ZoneHandler {
     private static Zone zoneOf(ServerPlayer player) {
         City city = CityProtection.cityAt(player.level(), player.blockPosition());
         if (city != null) {
-            boolean own = city.isMember(player.getUUID());
+            UUID id = player.getUUID();
+            boolean member = city.isMember(id);
+            boolean trusted = !member && city.isTrusted(id);
+            ChatFormatting titleColor = member ? ChatFormatting.GREEN : (trusted ? ChatFormatting.AQUA : ChatFormatting.RED);
+            String subText = member
+                    ? "Ваш город"
+                    : (trusted ? "Доверенный город: доступ открыт (/trust)" : "Чужой город: только ходить, смотреть и драться");
             return new Zone(
-                    "city:" + city.name.toLowerCase(),
-                    Component.literal("Город «" + city.name + "»")
-                            .withStyle(own ? ChatFormatting.GREEN : ChatFormatting.RED),
-                    Component.literal(own
-                            ? "Ваш город"
-                            : "Чужой город: только ходить, смотреть и драться")
-                            .withStyle(ChatFormatting.GRAY));
+                    "city:" + city.name.toLowerCase(Locale.ROOT),
+                    Component.literal("Город «" + city.name + "»").withStyle(titleColor),
+                    Component.literal(subText).withStyle(ChatFormatting.GRAY));
         }
 
         Faction territory = TerritoryManager.territoryAt(player.getX(), player.getZ());
@@ -85,12 +88,10 @@ public class ZoneHandler {
     }
 
     private static void announce(ServerPlayer player, Zone previous, Zone now) {
-        // Крупная надпись по центру экрана
         player.connection.send(new ClientboundSetTitlesAnimationPacket(10, 40, 15));
         player.connection.send(new ClientboundSetSubtitleTextPacket(now.subtitle()));
         player.connection.send(new ClientboundSetTitleTextPacket(now.name()));
 
-        // И строка в чате, чтобы осталась в истории
         Component line;
         if (previous == null) {
             line = Component.literal("Вы вошли: ").withStyle(ChatFormatting.GRAY).append(now.name());
