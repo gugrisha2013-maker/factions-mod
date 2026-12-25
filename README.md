@@ -1,24 +1,30 @@
-# Factions Mod (NeoForge 1.21.1)
+# Factions Mod (NeoForge 1.21.1) — v1.4.0
 
-Серверный мод: три фракции, секторные территории, города, дипломатия, `/trust`, лог вторжений, автоклейм, публичные варпы, чаты и событие **«Захват маяка»** с боссбаром.
+Серверный мод: три фракции, секторные территории, города, роли, дипломатия, `/trust`, флаги (включая `mob_spawn` и `mob_grief`), осады, событие «Захват маяка», TAB-префиксы, PvP-топы и **внутриигровой гайдбук** (`/faction guide`).
 
-## Фракции, чат и события
-- `/faction info` / `choose <novizna|steampunk|magic>` / `stats`
+> **Правило разработки:** при каждом обновлении мода обновляется и `GuideBook.java` (`GUIDE_VERSION` + страницы команд)!
+
+## Фракции, чат, гайд и события
+- `/faction guide` (или `/fguide`) — получить книгу-гайдбук *(также выдаётся новым игрокам при первом входе)*
+- `/faction info` / `choose <novizna|steampunk|magic>` / `stats` / **`top`** (PvP K/D онлайн)
+- Префикс и цвет `[Фракция]` в обычном чате, **в `TAB`-листе и над головой**
 - `/fc <сообщение>` — чат фракции | `/cc <сообщение>` — чат города
-- Префикс `[Фракция]` в обычном чате (`showFactionPrefixInChat`)
-- **Событие «Захват маяка»:** запускается автоматически каждые `captureIntervalMinutes` (или вручную `/faction admin event start|stop`). Победившая фракция получает бафф *(Скорость, Спешка, Удача)* на `captureBuffMinutes`.
-- Админ: `/faction admin set|reset`, `/faction admin spy` (видеть `/fc` и `/cc`), `/city admin info|delete <город>`, `/city bypass`
+- **Захват маяка:** автозапуск по таймеру (`captureIntervalMinutes`) или `/faction admin event start|stop`. Победившая фракция получает *(Скорость, Спешка, Удача)*.
 
-## Города, дипломатия, роли, флаги и `/trust`
-- `/city create <название>` | `claim` | **`autoclaim`** | `unclaim`
-- `/city invite <игрок>` | `join` | `leave` | `kick <игрок>` *(приглашения из **любой** фракции!)*
-- **`/trust <игрок>`** / **`/untrust <игрок>`** (`/city trust|untrust|trusted`) — полный доступ **без добавления в состав**
-- **`/city deputy add|remove|list`** — заместители мэра
-- **`/city ally|unally|enemy|neutral <город>`** и **`/city diplomacy`** — союзы (без friendly-fire) и враги
-- **`/city flag <pvp|guest_interact|explosions|public_home> <on|off>`**
-- **`/city log`** — журнал событий города и вторжений (последние 20 записей + алерт мэру/замам)
-- `/city sethome` | `/city home` | **`/city warp <город>`** (с кулдауном и защитой от побега в бою)
-- `/city map` (ASCII 9×9: `A` союз, `!` враг, `T` довер.) | `/city border` | `/city list` | `/city info` | `transfer` | `delete`
+## Города, роли, флаги, дипломатия и осады
+- `/city create <название>` | `claim` | `autoclaim` | `unclaim` | `rename <имя>`
+- `/city invite <ник>` | `join` | `leave` | `kick <ник>` *(приглашения из **любой** фракции!)*
+- **`/trust <ник>`** / **`/untrust <ник>`** (`/city trust|untrust|trusted`) — доступ **без добавления в город**
+- `/city deputy add|remove|list` — заместители мэра
+- `/city flag <pvp|guest_interact|explosions|public_home|mob_spawn|mob_grief> <on|off>`
+- `/city motd <текст|clear>` | `/city broadcast <текст>`
+- `/city ally|unally|enemy|neutral <город>` | `/city diplomacy`
+- **`/city siege <город>`** — честная осада спорного пограничного чанка: нужен статус `enemy`, защитники онлайн, 60с подготовка, 10м бой, **блоки не ломаются**, килы дают `±10%`, победитель забирает чанк и получает славу, защитник — 3ч щит!
+- `/city log` | `/city sethome` | `/city home` | `/city warp <город>` | `/city map` | `/city border` | `/city list` | **`/city top`** | `/city info` | `transfer` | `delete`
+
+## Админка
+- `/faction admin set|reset <ник> <id>` | `/faction admin spy` | `/faction admin event start|stop`
+- `/city admin info|delete|tp <город>` | **`/city admin export`** (JSON-бэкап в `config/factionsmod-cities-backup.json`) | `/city admin siege stop` | `/city bypass`
 
 ## Сборка
 GitHub Actions (**Actions** → Artifacts → `factions-mod-jar`) или `./gradlew build`.

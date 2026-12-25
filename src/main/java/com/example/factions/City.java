@@ -19,7 +19,7 @@ public class City {
     private static final int MAX_LOG_ENTRIES = 20;
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
 
-    public final String name;
+    public String name;
     public UUID mayor;
     public final Set<Long> claimedChunks = new HashSet<>();
     public final Set<UUID> members = new HashSet<>();
@@ -29,6 +29,7 @@ public class City {
     public final Set<String> enemies = new HashSet<>();
     public final List<String> eventLog = new ArrayList<>();
 
+    public String motd = "";
     public boolean hasHome = false;
     public double homeX;
     public double homeY;
@@ -39,6 +40,13 @@ public class City {
     public boolean guestInteractEnabled = false;
     public boolean explosionsEnabled = false;
     public boolean publicHomeEnabled = false;
+    public boolean mobSpawnEnabled = true;
+    public boolean mobGriefEnabled = true;
+
+    // Осадная статистика и щит
+    public int siegeWins = 0;
+    public int siegeDefenses = 0;
+    public long siegeShieldUntilMs = 0L;
 
     public City(String name, UUID mayor) {
         this.name = name;
@@ -46,17 +54,9 @@ public class City {
         this.members.add(mayor);
     }
 
-    public void claim(ChunkPos pos) {
-        claimedChunks.add(pos.toLong());
-    }
-
-    public int chunkLimit() {
-        return 25 + 25 * Math.max(0, members.size() - 1);
-    }
-
-    public boolean owns(ChunkPos pos) {
-        return claimedChunks.contains(pos.toLong());
-    }
+    public void claim(ChunkPos pos) { claimedChunks.add(pos.toLong()); }
+    public int chunkLimit() { return 25 + 25 * Math.max(0, members.size() - 1); }
+    public boolean owns(ChunkPos pos) { return claimedChunks.contains(pos.toLong()); }
 
     public boolean isAdjacent(ChunkPos pos) {
         return owns(new ChunkPos(pos.x + 1, pos.z))
@@ -79,12 +79,14 @@ public class City {
         return otherCityName != null && enemies.contains(otherCityName.toLowerCase(Locale.ROOT));
     }
 
+    public long shieldMinutesLeft() {
+        long leftMs = siegeShieldUntilMs - System.currentTimeMillis();
+        return leftMs <= 0 ? 0 : (leftMs + 59_999) / 60_000;
+    }
+
     public void addLog(String message) {
-        String entry = "[" + LocalTime.now().format(TIME_FMT) + "] " + message;
-        eventLog.add(entry);
-        while (eventLog.size() > MAX_LOG_ENTRIES) {
-            eventLog.remove(0);
-        }
+        eventLog.add("[" + LocalTime.now().format(TIME_FMT) + "] " + message);
+        while (eventLog.size() > MAX_LOG_ENTRIES) eventLog.remove(0);
     }
 
     public void setHome(double x, double y, double z) {
@@ -94,9 +96,7 @@ public class City {
         this.homeZ = z;
     }
 
-    public void clearHome() {
-        this.hasHome = false;
-    }
+    public void clearHome() { this.hasHome = false; }
 
     public ChunkPos homeChunk() {
         return new ChunkPos((int) Math.floor(homeX) >> 4, (int) Math.floor(homeZ) >> 4);
@@ -115,9 +115,7 @@ public class City {
     private static void loadUuidSet(CompoundTag tag, String key, Set<UUID> target) {
         if (!tag.contains(key)) return;
         ListTag list = tag.getList(key, 10);
-        for (int i = 0; i < list.size(); i++) {
-            target.add(list.getCompound(i).getUUID("id"));
-        }
+        for (int i = 0; i < list.size(); i++) target.add(list.getCompound(i).getUUID("id"));
     }
 
     private static ListTag saveStringCollection(Iterable<String> col) {
@@ -136,6 +134,7 @@ public class City {
         CompoundTag tag = new CompoundTag();
         tag.putString("name", name);
         tag.putUUID("mayor", mayor);
+        tag.putString("motd", motd);
 
         ListTag chunks = new ListTag();
         for (long c : claimedChunks) chunks.add(LongTag.valueOf(c));
@@ -160,11 +159,18 @@ public class City {
         tag.putBoolean("guestInteractEnabled", guestInteractEnabled);
         tag.putBoolean("explosionsEnabled", explosionsEnabled);
         tag.putBoolean("publicHomeEnabled", publicHomeEnabled);
+        tag.putBoolean("mobSpawnEnabled", mobSpawnEnabled);
+        tag.putBoolean("mobGriefEnabled", mobGriefEnabled);
+
+        tag.putInt("siegeWins", siegeWins);
+        tag.putInt("siegeDefenses", siegeDefenses);
+        tag.putLong("siegeShieldUntilMs", siegeShieldUntilMs);
         return tag;
     }
 
     public static City load(CompoundTag tag) {
         City city = new City(tag.getString("name"), tag.getUUID("mayor"));
+        if (tag.contains("motd")) city.motd = tag.getString("motd");
         ListTag chunks = tag.getList("chunks", 4);
         for (int i = 0; i < chunks.size(); i++) city.claimedChunks.add(((LongTag) chunks.get(i)).getAsLong());
         if (tag.contains("members")) {
@@ -185,6 +191,12 @@ public class City {
         if (tag.contains("guestInteractEnabled")) city.guestInteractEnabled = tag.getBoolean("guestInteractEnabled");
         if (tag.contains("explosionsEnabled")) city.explosionsEnabled = tag.getBoolean("explosionsEnabled");
         if (tag.contains("publicHomeEnabled")) city.publicHomeEnabled = tag.getBoolean("publicHomeEnabled");
+        if (tag.contains("mobSpawnEnabled")) city.mobSpawnEnabled = tag.getBoolean("mobSpawnEnabled");
+        if (tag.contains("mobGriefEnabled")) city.mobGriefEnabled = tag.getBoolean("mobGriefEnabled");
+
+        city.siegeWins = tag.getInt("siegeWins");
+        city.siegeDefenses = tag.getInt("siegeDefenses");
+        city.siegeShieldUntilMs = tag.getLong("siegeShieldUntilMs");
         return city;
     }
 }

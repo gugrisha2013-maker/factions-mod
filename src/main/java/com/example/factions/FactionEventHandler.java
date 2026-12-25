@@ -23,6 +23,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.EntityMountEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -227,10 +228,62 @@ public class FactionEventHandler {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         Faction faction = FactionManager.get(player);
         if (faction == null) {
-            player.sendSystemMessage(Component.literal("Добро пожаловать! Выбери фракцию: /faction choose <novizna|steampunk|magic>"));
+            player.sendSystemMessage(Component.literal("Добро пожаловать! Выбери фракцию: /faction choose <novizna|steampunk|magic> (гайдбук: /faction guide)"));
         } else {
-            player.sendSystemMessage(Component.literal("Твоя фракция: " + faction.displayName).withStyle(faction.color));
+            player.sendSystemMessage(Component.literal("Твоя фракция: " + faction.displayName + " (гайдбук: /faction guide)").withStyle(faction.color));
         }
+
+        // Автовыдача гайдбука новым игрокам один раз
+        if (FactionConfig.GIVE_GUIDE_ON_FIRST_JOIN.get() && !FactionManager.hasReceivedGuide(player)) {
+            FactionManager.markGuideReceived(player);
+            giveGuide(player);
+        }
+
+        // Показать MOTD города, если игрок состоит в нём
+        City city = CityManager.cityOf(player.server.overworld(), player.getUUID());
+        if (city != null && city.motd != null && !city.motd.isBlank()) {
+            player.sendSystemMessage(Component.literal("[" + city.name + " MOTD] ").withStyle(ChatFormatting.GOLD)
+                    .append(Component.literal(city.motd).withStyle(ChatFormatting.WHITE)));
+        }
+
+        player.refreshDisplayName();
+        player.refreshTabListName();
+    }
+
+    @SubscribeEvent
+    public static void onTabName(PlayerEvent.TabListNameFormat event) {
+        if (!FactionConfig.SHOW_FACTION_IN_TAB.get()) return;
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        Faction f = FactionManager.get(player);
+        if (f == null) return;
+        event.setDisplayName(Component.literal("[" + f.displayName + "] ").withStyle(f.color)
+                .append(Component.literal(player.getGameProfile().getName()).withStyle(ChatFormatting.WHITE)));
+    }
+
+    @SubscribeEvent
+    public static void onDisplayName(PlayerEvent.NameFormat event) {
+        if (!FactionConfig.SHOW_FACTION_IN_TAB.get()) return;
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        Faction f = FactionManager.get(player);
+        if (f == null) return;
+        event.setDisplayName(Component.literal("[" + f.displayName + "] ").withStyle(f.color)
+                .append(Component.literal(player.getGameProfile().getName()).withStyle(ChatFormatting.WHITE)));
+    }
+
+    @SubscribeEvent
+    public static void onPvpDeath(LivingDeathEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer victim)) return;
+        if (event.getSource().getEntity() instanceof ServerPlayer killer && !killer.getUUID().equals(victim.getUUID())) {
+            FactionManager.addKill(killer);
+            FactionManager.addDeath(victim);
+        }
+    }
+
+    static void giveGuide(ServerPlayer player) {
+        var book = GuideBook.create();
+        if (!player.getInventory().add(book)) player.drop(book, false);
+        player.sendSystemMessage(Component.literal("Выдан гайдбук «Гайд FactionsMod v" + GuideBook.GUIDE_VERSION + "»!")
+                .withStyle(ChatFormatting.AQUA));
     }
 
     @SubscribeEvent
@@ -260,6 +313,28 @@ public class FactionEventHandler {
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         event.getDispatcher().register(
             Commands.literal("faction")
+                .then(Commands.literal("guide").executes(ctx -> {
+                    giveGuide(ctx.getSource().getPlayerOrException());
+                    return 1;
+                }))
+                .then(Commands.literal("top").executes(ctx -> {
+                    var players = new java.util.ArrayList<>(ctx.getSource().getServer().getPlayerList().getPlayers());
+                    players.sort((a, b) -> Integer.compare(FactionManager.getKills(b), FactionManager.getKills(a)));
+                    StringBuilder sb = new StringBuilder("Топ бойцов онлайн (PvP K/D):\n");
+                    int lim = Math.min(10, players.size());
+                    for (int i = 0; i < lim; i++) {
+                        ServerPlayer sp = players.get(i);
+                        Faction f = FactionManager.get(sp);
+                        int k = FactionManager.getKills(sp);
+                        int d = FactionManager.getDeaths(sp);
+                        sb.append(i + 1).append(". ").append(sp.getName().getString())
+                                .append(f != null ? " [" + f.displayName + "]" : "")
+                                .append(" — ").append(k).append(" / ").append(d).append('\n');
+                    }
+                    String text = sb.toString().trim();
+                    ctx.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GOLD), false);
+                    return 1;
+                }))
                 .then(Commands.literal("info").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     Faction f = FactionManager.get(player);
@@ -427,6 +502,14 @@ public class FactionEventHandler {
                         }
                         return 1;
                     }))
+        );
+
+        // Алиас /fguide
+        event.getDispatcher().register(
+            Commands.literal("fguide").executes(ctx -> {
+                giveGuide(ctx.getSource().getPlayerOrException());
+                return 1;
+            })
         );
 
         CityCommands.register(event.getDispatcher());

@@ -8,6 +8,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ThrownEnderpearl;
@@ -22,8 +24,10 @@ import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.ICancellableEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.EntityMobGriefingEvent;
 import net.neoforged.neoforge.event.entity.EntityMountEvent;
 import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
+import net.neoforged.neoforge.event.entity.living.FinalizeSpawn;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -124,12 +128,13 @@ public class CityProtectionHandler {
         Entity target = event.getTarget();
 
         if (target instanceof Player && !CityProtection.isBypass(player.getUUID())) {
-            if (CityProtection.isPvpBlocked(player.level(), target.blockPosition())) {
+            boolean inSiege = SiegeManager.isContestedChunk(player.level(), target.blockPosition());
+            if (!inSiege && CityProtection.isPvpBlocked(player.level(), target.blockPosition())) {
                 event.setCanceled(true);
                 player.displayClientMessage(Component.literal("В этом городе PvP выключено.").withStyle(ChatFormatting.YELLOW), true);
                 return;
             }
-            if (player.level() instanceof ServerLevel sl
+            if (!inSiege && player.level() instanceof ServerLevel sl
                     && CityProtection.isAllied(sl, player.getUUID(), target.getUUID())) {
                 event.setCanceled(true);
                 player.displayClientMessage(Component.literal("Нельзя бить союзника!").withStyle(ChatFormatting.AQUA), true);
@@ -241,6 +246,27 @@ public class CityProtectionHandler {
     public static void onFluidPlaceBlock(BlockEvent.FluidPlaceBlockEvent event) {
         if (CityProtection.fluidBlocked(event.getLevel(), event.getLiquidPos(), event.getPos())) {
             event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onMobSpawn(FinalizeSpawn event) {
+        if (!(event.getEntity() instanceof Enemy)) return;
+        MobSpawnType type = event.getSpawnType();
+        if (type != MobSpawnType.NATURAL && type != MobSpawnType.CHUNK_GENERATION) return;
+        City city = CityProtection.cityAt(event.getLevel(), event.getEntity().blockPosition());
+        if (city != null && !city.mobSpawnEnabled) {
+            event.setSpawnCancelled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onMobGrief(EntityMobGriefingEvent event) {
+        Entity entity = event.getEntity();
+        if (entity == null || entity instanceof Player) return;
+        City city = CityProtection.cityAt(entity.level(), entity.blockPosition());
+        if (city != null && !city.mobGriefEnabled) {
+            event.setCanGrief(false);
         }
     }
 }

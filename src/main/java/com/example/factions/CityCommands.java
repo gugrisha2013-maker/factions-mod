@@ -1,5 +1,6 @@
 package com.example.factions;
 
+import com.google.gson.GsonBuilder;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -17,9 +18,15 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.Heightmap;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -34,7 +41,7 @@ public class CityCommands {
     private static final Map<UUID, Long> HOME_COOLDOWN = new HashMap<>();
 
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_FLAGS =
-            (ctx, b) -> SharedSuggestionProvider.suggest(List.of("pvp", "guest_interact", "explosions", "public_home"), b);
+            (ctx, b) -> SharedSuggestionProvider.suggest(List.of("pvp", "guest_interact", "explosions", "public_home", "mob_spawn", "mob_grief"), b);
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_BOOL =
             (ctx, b) -> SharedSuggestionProvider.suggest(List.of("on", "off"), b);
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_CITIES = (ctx, b) ->
@@ -69,6 +76,20 @@ public class CityCommands {
                 .then(Commands.literal("info").executes(ctx -> info(ctx.getSource())))
                 .then(Commands.literal("log").executes(ctx -> showLog(ctx.getSource())))
                 .then(Commands.literal("list").executes(ctx -> list(ctx.getSource())))
+                .then(Commands.literal("top").executes(ctx -> top(ctx.getSource())))
+                .then(Commands.literal("rename")
+                    .then(Commands.argument("newName", StringArgumentType.word())
+                        .executes(ctx -> rename(ctx.getSource(), StringArgumentType.getString(ctx, "newName")))))
+                .then(Commands.literal("motd")
+                    .then(Commands.literal("clear").executes(ctx -> setMotd(ctx.getSource(), "")))
+                    .then(Commands.argument("text", StringArgumentType.greedyString())
+                        .executes(ctx -> setMotd(ctx.getSource(), StringArgumentType.getString(ctx, "text")))))
+                .then(Commands.literal("broadcast")
+                    .then(Commands.argument("text", StringArgumentType.greedyString())
+                        .executes(ctx -> broadcast(ctx.getSource(), StringArgumentType.getString(ctx, "text")))))
+                .then(Commands.literal("siege")
+                    .then(Commands.argument("target", StringArgumentType.word()).suggests(SUGGEST_CITIES)
+                        .executes(ctx -> siege(ctx.getSource(), StringArgumentType.getString(ctx, "target")))))
                 .then(Commands.literal("map").executes(ctx -> map(ctx.getSource())))
                 .then(Commands.literal("border").executes(ctx -> border(ctx.getSource())))
                 .then(Commands.literal("sethome").executes(ctx -> setHome(ctx.getSource())))
@@ -117,7 +138,16 @@ public class CityCommands {
                             .executes(ctx -> adminInfo(ctx.getSource(), StringArgumentType.getString(ctx, "name")))))
                     .then(Commands.literal("delete")
                         .then(Commands.argument("name", StringArgumentType.word()).suggests(SUGGEST_CITIES)
-                            .executes(ctx -> adminDelete(ctx.getSource(), StringArgumentType.getString(ctx, "name"))))))
+                            .executes(ctx -> adminDelete(ctx.getSource(), StringArgumentType.getString(ctx, "name")))))
+                    .then(Commands.literal("tp")
+                        .then(Commands.argument("name", StringArgumentType.word()).suggests(SUGGEST_CITIES)
+                            .executes(ctx -> adminTp(ctx.getSource(), StringArgumentType.getString(ctx, "name")))))
+                    .then(Commands.literal("export").executes(ctx -> adminExport(ctx.getSource())))
+                    .then(Commands.literal("siege")
+                        .then(Commands.literal("stop").executes(ctx -> {
+                            SiegeManager.stopSiege(ctx.getSource().getServer(), true);
+                            return 1;
+                        }))))
                 .then(Commands.literal("bypass")
                     .requires(src -> src.hasPermission(2))
                     .executes(ctx -> bypass(ctx.getSource())))
@@ -504,7 +534,9 @@ public class CityCommands {
             case "guest_interact" -> city.guestInteractEnabled = enabled;
             case "explosions" -> city.explosionsEnabled = enabled;
             case "public_home" -> city.publicHomeEnabled = enabled;
-            default -> { return fail(src, "Доступные флаги: pvp, guest_interact, explosions, public_home"); }
+            case "mob_spawn" -> city.mobSpawnEnabled = enabled;
+            case "mob_grief" -> city.mobGriefEnabled = enabled;
+            default -> { return fail(src, "Доступные флаги: pvp, guest_interact, explosions, public_home, mob_spawn, mob_grief"); }
         }
         city.addLog("Флаг " + name + "=" + (enabled ? "ВКЛ" : "ВЫКЛ"));
         CityManager.markDirty(data(src));
@@ -601,15 +633,134 @@ public class CityCommands {
     // ---------- инфо, лог, список, карта, границы, админ ----------
 
     private static String formatCityInfo(MinecraftServer server, City city) {
-        return "Город «" + city.name + "»\n"
+        long shield = city.shieldMinutesLeft();
+        return "Город «" + city.name + "»" + (shield > 0 ? " [Щит: " + shield + "м]" : "") + "\n"
+                + (city.motd != null && !city.motd.isBlank() ? "MOTD: " + city.motd + "\n" : "")
                 + "Мэр: " + playerName(server, city.mayor) + " | Замов: " + city.deputies.size() + "\n"
                 + "Жителей: " + city.members.size() + " | Доверенных: " + city.trusted.size() + "\n"
                 + "Чанков: " + city.claimedChunks.size() + "/" + city.chunkLimit()
-                + " | Дом: " + (city.hasHome ? "да" : "нет") + "\n"
+                + " | Осады (П/З): " + city.siegeWins + "/" + city.siegeDefenses + "\n"
                 + "Флаги: PvP=" + (city.pvpEnabled ? "ВКЛ" : "ВЫКЛ")
-                + ", guest_interact=" + (city.guestInteractEnabled ? "ВКЛ" : "ВЫКЛ")
-                + ", explosions=" + (city.explosionsEnabled ? "ВКЛ" : "ВЫКЛ")
-                + ", public_home=" + (city.publicHomeEnabled ? "ВКЛ" : "ВЫКЛ");
+                + ", guest=" + (city.guestInteractEnabled ? "ВКЛ" : "ВЫКЛ")
+                + ", boom=" + (city.explosionsEnabled ? "ВКЛ" : "ВЫКЛ")
+                + ", warp=" + (city.publicHomeEnabled ? "ВКЛ" : "ВЫКЛ")
+                + ", mobs=" + (city.mobSpawnEnabled ? "ВКЛ" : "ВЫКЛ")
+                + ", grief=" + (city.mobGriefEnabled ? "ВКЛ" : "ВЫКЛ");
+    }
+
+    private static int rename(CommandSourceStack src, String newName) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        City city = mayorCity(src, player);
+        if (city == null) return 0;
+        if (newName.length() < 2 || newName.length() > 24) return fail(src, "Длина названия: от 2 до 24 символов.");
+        String oldName = city.name;
+        if (!CityManager.rename(data(src), oldName, newName)) {
+            return fail(src, "Город с таким названием уже существует.");
+        }
+        city.addLog("Переименован: " + oldName + " -> " + newName);
+        CityManager.markDirty(data(src));
+        return ok(src, "Город переименован в «" + newName + "»!");
+    }
+
+    private static int setMotd(CommandSourceStack src, String text) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        City city = managerCity(src, player);
+        if (city == null) return 0;
+        city.motd = text.trim();
+        city.addLog(city.motd.isEmpty() ? "MOTD очищен" : "Обновлён MOTD");
+        CityManager.markDirty(data(src));
+        return ok(src, city.motd.isEmpty() ? "Доска объявлений (MOTD) очищена." : "MOTD установлен: " + city.motd);
+    }
+
+    private static int broadcast(CommandSourceStack src, String text) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        City city = managerCity(src, player);
+        if (city == null) return 0;
+        Component line = Component.literal("[" + city.name + " ОБЪЯВЛЕНИЕ] ").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                .append(Component.literal(text).withStyle(ChatFormatting.WHITE));
+        for (ServerPlayer sp : src.getServer().getPlayerList().getPlayers()) {
+            if (city.isMemberOrTrusted(sp.getUUID())) sp.sendSystemMessage(line);
+        }
+        return 1;
+    }
+
+    private static int siege(CommandSourceStack src, String targetName) throws CommandSyntaxException {
+        ServerPlayer player = src.getPlayerOrException();
+        City attacker = managerCity(src, player);
+        if (attacker == null) return 0;
+        City defender = CityManager.get(data(src), targetName);
+        if (defender == null) return fail(src, "Город «" + targetName + "» не найден.");
+        if (player.level().dimension() != Level.OVERWORLD) return fail(src, "Осады доступны только в обычном мире.");
+        String err = SiegeManager.startSiege(src.getServer(), attacker, defender, new ChunkPos(player.blockPosition()), player);
+        if (err != null) return fail(src, err);
+        return 1;
+    }
+
+    private static int top(CommandSourceStack src) {
+        List<City> cities = new ArrayList<>(CityManager.allCities(data(src)));
+        if (cities.isEmpty()) return ok(src, "На сервере пока нет городов.");
+        cities.sort((a, b) -> {
+            int scoreA = a.claimedChunks.size() + a.members.size() * 5 + a.siegeWins * 20;
+            int scoreB = b.claimedChunks.size() + b.members.size() * 5 + b.siegeWins * 20;
+            return Integer.compare(scoreB, scoreA);
+        });
+        StringBuilder sb = new StringBuilder("Топ городов:\n");
+        int lim = Math.min(10, cities.size());
+        for (int i = 0; i < lim; i++) {
+            City c = cities.get(i);
+            sb.append(i + 1).append(". ").append(c.name)
+                    .append(" — чанков: ").append(c.claimedChunks.size())
+                    .append(", жит.: ").append(c.members.size())
+                    .append(", осады П/З: ").append(c.siegeWins).append('/').append(c.siegeDefenses).append('\n');
+        }
+        return ok(src, sb.toString().trim());
+    }
+
+    private static int adminTp(CommandSourceStack src, String name) throws CommandSyntaxException {
+        ServerPlayer admin = src.getPlayerOrException();
+        ServerLevel ow = data(src);
+        City city = CityManager.get(ow, name);
+        if (city == null) return fail(src, "Город «" + name + "» не найден.");
+        if (city.hasHome) {
+            admin.teleportTo(ow, city.homeX, city.homeY, city.homeZ, admin.getYRot(), admin.getXRot());
+        } else if (!city.claimedChunks.isEmpty()) {
+            long packed = city.claimedChunks.iterator().next();
+            int x = (ChunkPos.getX(packed) << 4) + 8;
+            int z = (ChunkPos.getZ(packed) << 4) + 8;
+            int y = ow.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+            admin.teleportTo(ow, x + 0.5, y + 1.0, z + 0.5, admin.getYRot(), admin.getXRot());
+        }
+        return ok(src, "Админ: телепорт в «" + city.name + "».");
+    }
+
+    private static int adminExport(CommandSourceStack src) {
+        try {
+            Collection<City> cities = CityManager.allCities(data(src));
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (City c : cities) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("name", c.name);
+                m.put("mayor", c.mayor.toString());
+                m.put("motd", c.motd);
+                m.put("members", c.members.size());
+                m.put("deputies", c.deputies.size());
+                m.put("trusted", c.trusted.size());
+                m.put("chunks", c.claimedChunks.size());
+                m.put("allies", c.allies);
+                m.put("enemies", c.enemies);
+                m.put("siegeWins", c.siegeWins);
+                m.put("siegeDefenses", c.siegeDefenses);
+                out.add(m);
+            }
+            Path dir = Path.of("config");
+            Files.createDirectories(dir);
+            Path file = dir.resolve("factionsmod-cities-backup.json");
+            String json = new GsonBuilder().setPrettyPrinting().create().toJson(out);
+            Files.writeString(file, json, StandardCharsets.UTF_8);
+            return ok(src, "Бэкап сохранён: " + file.toAbsolutePath() + " (городов: " + out.size() + ")");
+        } catch (Exception e) {
+            return fail(src, "Ошибка экспорта: " + e.getMessage());
+        }
     }
 
     private static int info(CommandSourceStack src) throws CommandSyntaxException {
