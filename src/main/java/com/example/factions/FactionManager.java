@@ -11,21 +11,25 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import java.util.function.Supplier;
 
 /**
- * Хранит выбранную фракцию игрока (NeoForge Data Attachment: сохраняется
- * вместе с данными игрока и переживает смерть).
+ * Хранит выбранную фракцию игрока, PvP-статистику и флаг получения гайдбука.
+ * Всё переживает смерть и рестарты через NeoForge Data Attachments.
  */
 public class FactionManager {
 
     private static final DeferredRegister<AttachmentType<?>> ATTACHMENTS =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, FactionsMod.MODID);
 
-    /** Пустая строка = фракция не выбрана. */
     private static final Supplier<AttachmentType<String>> FACTION_ID = ATTACHMENTS.register(
-            "faction",
-            () -> AttachmentType.builder(() -> "")
-                    .serialize(Codec.STRING)
-                    .copyOnDeath()
-                    .build());
+            "faction", () -> AttachmentType.builder(() -> "").serialize(Codec.STRING).copyOnDeath().build());
+
+    private static final Supplier<AttachmentType<Integer>> PVP_KILLS = ATTACHMENTS.register(
+            "pvp_kills", () -> AttachmentType.builder(() -> 0).serialize(Codec.INT).copyOnDeath().build());
+
+    private static final Supplier<AttachmentType<Integer>> PVP_DEATHS = ATTACHMENTS.register(
+            "pvp_deaths", () -> AttachmentType.builder(() -> 0).serialize(Codec.INT).copyOnDeath().build());
+
+    private static final Supplier<AttachmentType<Boolean>> GOT_GUIDE = ATTACHMENTS.register(
+            "got_guide", () -> AttachmentType.builder(() -> false).serialize(Codec.BOOL).copyOnDeath().build());
 
     public static void register(IEventBus modBus) {
         ATTACHMENTS.register(modBus);
@@ -39,20 +43,24 @@ public class FactionManager {
         return get(player) != null;
     }
 
-    /** faction == null сбрасывает выбор. */
     public static void set(ServerPlayer player, Faction faction) {
         if (faction == null) {
             player.removeData(FACTION_ID.get());
         } else {
             player.setData(FACTION_ID.get(), faction.name());
         }
+        player.refreshDisplayName();
+        player.refreshTabListName();
     }
 
-    /**
-     * Можно ли игроку пользоваться предметом/блоком/существом с таким id.
-     * Общие предметы (ваниль и моды вне фракций) доступны всем.
-     * Предметы фракций недоступны чужой фракции и игрокам без фракции.
-     */
+    public static int getKills(ServerPlayer player) { return player.getData(PVP_KILLS.get()); }
+    public static int getDeaths(ServerPlayer player) { return player.getData(PVP_DEATHS.get()); }
+    public static void addKill(ServerPlayer player) { player.setData(PVP_KILLS.get(), getKills(player) + 1); }
+    public static void addDeath(ServerPlayer player) { player.setData(PVP_DEATHS.get(), getDeaths(player) + 1); }
+
+    public static boolean hasReceivedGuide(ServerPlayer player) { return player.getData(GOT_GUIDE.get()); }
+    public static void markGuideReceived(ServerPlayer player) { player.setData(GOT_GUIDE.get(), true); }
+
     public static boolean canUse(ServerPlayer player, ResourceLocation id) {
         if (id == null) return true;
         Faction owner = FactionConfig.ownerOf(id.toString());
