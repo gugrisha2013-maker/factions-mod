@@ -20,9 +20,12 @@ public class FactionConfig {
     public static final ModConfigSpec.ConfigValue<List<? extends String>> MAGIC_MODS;
     public static final ModConfigSpec.DoubleValue SPAWN_RADIUS;
     public static final ModConfigSpec.DoubleValue ROTATION_OFFSET;
+    public static final ModConfigSpec.BooleanValue SHOW_FACTION_PREFIX_IN_CHAT;
     public static final ModConfigSpec.BooleanValue REQUIRE_OWN_TERRITORY_FOR_CITY;
     public static final ModConfigSpec.BooleanValue REQUIRE_ADJACENT_CLAIM;
     public static final ModConfigSpec.IntValue CITY_HOME_COOLDOWN_SECONDS;
+    public static final ModConfigSpec.IntValue COMBAT_TAG_SECONDS;
+    public static final ModConfigSpec.IntValue INVITE_EXPIRE_SECONDS;
 
     private static volatile Map<String, Faction> ownerCache = Map.of();
     private static volatile boolean cacheLoaded = false;
@@ -58,6 +61,10 @@ public class FactionConfig {
         ROTATION_OFFSET = builder
                 .comment("Поворот границ треугольников в градусах (0 = магия с 0° до 120°, дальше по часовой)")
                 .defineInRange("rotationOffset", 0.0, 0.0, 360.0);
+
+        SHOW_FACTION_PREFIX_IN_CHAT = builder
+                .comment("Показывать префикс фракции в обычном чате")
+                .define("showFactionPrefixInChat", true);
         builder.pop();
 
         builder.push("cities");
@@ -72,6 +79,14 @@ public class FactionConfig {
         CITY_HOME_COOLDOWN_SECONDS = builder
                 .comment("Кулдаун телепортации /city home в секундах")
                 .defineInRange("cityHomeCooldownSeconds", 60, 0, 3600);
+
+        COMBAT_TAG_SECONDS = builder
+                .comment("Задержка на /city home после PvP-удара (в секундах)")
+                .defineInRange("combatTagSeconds", 10, 0, 120);
+
+        INVITE_EXPIRE_SECONDS = builder
+                .comment("Время жизни приглашения в город (в секундах)")
+                .defineInRange("inviteExpireSeconds", 300, 30, 3600);
         builder.pop();
 
         SPEC = builder.build();

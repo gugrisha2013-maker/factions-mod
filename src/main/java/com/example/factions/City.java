@@ -14,12 +14,18 @@ public class City {
     public UUID mayor;
     public final Set<Long> claimedChunks = new HashSet<>();
     public final Set<UUID> members = new HashSet<>();
+    public final Set<UUID> deputies = new HashSet<>();
     public final Set<UUID> trusted = new HashSet<>();
 
     public boolean hasHome = false;
     public double homeX;
     public double homeY;
     public double homeZ;
+
+    // Флаги города
+    public boolean pvpEnabled = true;
+    public boolean guestInteractEnabled = false;
+    public boolean explosionsEnabled = false;
 
     public City(String name, UUID mayor) {
         this.name = name;
@@ -50,6 +56,14 @@ public class City {
         return members.contains(player);
     }
 
+    public boolean isDeputy(UUID player) {
+        return deputies.contains(player);
+    }
+
+    public boolean canManage(UUID player) {
+        return mayor.equals(player) || deputies.contains(player);
+    }
+
     public boolean isTrusted(UUID player) {
         return trusted.contains(player);
     }
@@ -73,6 +87,24 @@ public class City {
         return new ChunkPos((int) Math.floor(homeX) >> 4, (int) Math.floor(homeZ) >> 4);
     }
 
+    private static ListTag saveUuidSet(Set<UUID> set) {
+        ListTag list = new ListTag();
+        for (UUID id : set) {
+            CompoundTag t = new CompoundTag();
+            t.putUUID("id", id);
+            list.add(t);
+        }
+        return list;
+    }
+
+    private static void loadUuidSet(CompoundTag tag, String key, Set<UUID> target) {
+        if (!tag.contains(key)) return;
+        ListTag list = tag.getList(key, 10);
+        for (int i = 0; i < list.size(); i++) {
+            target.add(list.getCompound(i).getUUID("id"));
+        }
+    }
+
     public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putString("name", name);
@@ -84,21 +116,9 @@ public class City {
         }
         tag.put("chunks", chunks);
 
-        ListTag membersTag = new ListTag();
-        for (UUID m : members) {
-            CompoundTag mTag = new CompoundTag();
-            mTag.putUUID("id", m);
-            membersTag.add(mTag);
-        }
-        tag.put("members", membersTag);
-
-        ListTag trustedTag = new ListTag();
-        for (UUID t : trusted) {
-            CompoundTag tTag = new CompoundTag();
-            tTag.putUUID("id", t);
-            trustedTag.add(tTag);
-        }
-        tag.put("trusted", trustedTag);
+        tag.put("members", saveUuidSet(members));
+        tag.put("deputies", saveUuidSet(deputies));
+        tag.put("trusted", saveUuidSet(trusted));
 
         if (hasHome) {
             CompoundTag homeTag = new CompoundTag();
@@ -107,6 +127,10 @@ public class City {
             homeTag.putDouble("z", homeZ);
             tag.put("home", homeTag);
         }
+
+        tag.putBoolean("pvpEnabled", pvpEnabled);
+        tag.putBoolean("guestInteractEnabled", guestInteractEnabled);
+        tag.putBoolean("explosionsEnabled", explosionsEnabled);
         return tag;
     }
 
@@ -118,21 +142,18 @@ public class City {
         }
         if (tag.contains("members")) {
             city.members.clear();
-            ListTag membersTag = tag.getList("members", 10);
-            for (int i = 0; i < membersTag.size(); i++) {
-                city.members.add(membersTag.getCompound(i).getUUID("id"));
-            }
+            loadUuidSet(tag, "members", city.members);
         }
-        if (tag.contains("trusted")) {
-            ListTag trustedTag = tag.getList("trusted", 10);
-            for (int i = 0; i < trustedTag.size(); i++) {
-                city.trusted.add(trustedTag.getCompound(i).getUUID("id"));
-            }
-        }
+        loadUuidSet(tag, "deputies", city.deputies);
+        loadUuidSet(tag, "trusted", city.trusted);
+
         if (tag.contains("home", 10)) {
             CompoundTag homeTag = tag.getCompound("home");
             city.setHome(homeTag.getDouble("x"), homeTag.getDouble("y"), homeTag.getDouble("z"));
         }
+        if (tag.contains("pvpEnabled")) city.pvpEnabled = tag.getBoolean("pvpEnabled");
+        if (tag.contains("guestInteractEnabled")) city.guestInteractEnabled = tag.getBoolean("guestInteractEnabled");
+        if (tag.contains("explosionsEnabled")) city.explosionsEnabled = tag.getBoolean("explosionsEnabled");
         return city;
     }
 }

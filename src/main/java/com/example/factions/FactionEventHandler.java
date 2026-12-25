@@ -21,6 +21,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.EntityMountEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -234,7 +235,25 @@ public class FactionEventHandler {
 
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-        LAST_BLOCK_MSG_MS.remove(event.getEntity().getUUID());
+        UUID id = event.getEntity().getUUID();
+        LAST_BLOCK_MSG_MS.remove(id);
+        CityProtection.clearCombat(id);
+        CityCommands.cleanupPlayer(id);
+    }
+
+    @SubscribeEvent
+    public static void onServerChat(ServerChatEvent event) {
+        if (!FactionConfig.SHOW_FACTION_PREFIX_IN_CHAT.get()) return;
+        ServerPlayer player = event.getPlayer();
+        Faction faction = FactionManager.get(player);
+        if (faction == null) return;
+
+        Component decorated = Component.literal("[" + faction.displayName + "] ").withStyle(faction.color)
+                .append(Component.literal(player.getName().getString()).withStyle(ChatFormatting.WHITE))
+                .append(Component.literal(": ").withStyle(ChatFormatting.GRAY))
+                .append(event.getMessage().copy().withStyle(ChatFormatting.WHITE));
+        event.setCanceled(true);
+        player.server.getPlayerList().broadcastSystemMessage(decorated, false);
     }
 
     @SubscribeEvent
@@ -339,6 +358,50 @@ public class FactionEventHandler {
                         }))
                     )
                 )
+        );
+
+        // Фракционный чат /fc <сообщение>
+        event.getDispatcher().register(
+            Commands.literal("fc")
+                .then(Commands.argument("message", StringArgumentType.greedyString())
+                    .executes(ctx -> {
+                        ServerPlayer sender = ctx.getSource().getPlayerOrException();
+                        Faction faction = FactionManager.get(sender);
+                        if (faction == null) {
+                            ctx.getSource().sendFailure(Component.literal("Сначала выбери фракцию."));
+                            return 0;
+                        }
+                        String msg = StringArgumentType.getString(ctx, "message");
+                        Component line = Component.literal("[Фракция " + faction.displayName + "] ").withStyle(faction.color)
+                                .append(Component.literal(sender.getName().getString() + ": ").withStyle(ChatFormatting.WHITE))
+                                .append(Component.literal(msg).withStyle(ChatFormatting.GRAY));
+                        for (ServerPlayer sp : ctx.getSource().getServer().getPlayerList().getPlayers()) {
+                            if (FactionManager.get(sp) == faction) sp.sendSystemMessage(line);
+                        }
+                        return 1;
+                    }))
+        );
+
+        // Городской чат /cc <сообщение>
+        event.getDispatcher().register(
+            Commands.literal("cc")
+                .then(Commands.argument("message", StringArgumentType.greedyString())
+                    .executes(ctx -> {
+                        ServerPlayer sender = ctx.getSource().getPlayerOrException();
+                        City city = CityManager.cityOf(ctx.getSource().getServer().overworld(), sender.getUUID());
+                        if (city == null) {
+                            ctx.getSource().sendFailure(Component.literal("Ты не состоишь в городе."));
+                            return 0;
+                        }
+                        String msg = StringArgumentType.getString(ctx, "message");
+                        Component line = Component.literal("[Город " + city.name + "] ").withStyle(ChatFormatting.GREEN)
+                                .append(Component.literal(sender.getName().getString() + ": ").withStyle(ChatFormatting.WHITE))
+                                .append(Component.literal(msg).withStyle(ChatFormatting.GRAY));
+                        for (ServerPlayer sp : ctx.getSource().getServer().getPlayerList().getPlayers()) {
+                            if (city.isMember(sp.getUUID())) sp.sendSystemMessage(line);
+                        }
+                        return 1;
+                    }))
         );
 
         CityCommands.register(event.getDispatcher());
