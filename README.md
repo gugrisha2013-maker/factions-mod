@@ -1,32 +1,24 @@
 # Factions Mod (NeoForge 1.21.1)
 
-Серверный мод: три фракции, секторные территории, города с клеймом чанков, ролями, флагами, `/trust` и фракционным/городским чатом.
+Серверный мод: три фракции, секторные территории, города, дипломатия, `/trust`, лог вторжений, автоклейм, публичные варпы, чаты и событие **«Захват маяка»** с боссбаром.
 
-## Фракции и чат
-- `/faction info` — твоя фракция
-- `/faction choose <novizna|steampunk|magic>` — выбор фракции (tab-автодополнение)
-- `/faction stats` — онлайн, число городов и чанков по каждой фракции
-- `/faction admin set <игрок> <id>` / `reset <игрок>` — управление фракцией (оп)
-- `/fc <сообщение>` — чат своей фракции
-- `/cc <сообщение>` — чат своего города
+## Фракции, чат и события
+- `/faction info` / `choose <novizna|steampunk|magic>` / `stats`
+- `/fc <сообщение>` — чат фракции | `/cc <сообщение>` — чат города
 - Префикс `[Фракция]` в обычном чате (`showFactionPrefixInChat`)
+- **Событие «Захват маяка»:** запускается автоматически каждые `captureIntervalMinutes` (или вручную `/faction admin event start|stop`). Победившая фракция получает бафф *(Скорость, Спешка, Удача)* на `captureBuffMinutes`.
+- Админ: `/faction admin set|reset`, `/faction admin spy` (видеть `/fc` и `/cc`), `/city admin info|delete <город>`, `/city bypass`
 
-## Города, роли, флаги и `/trust`
-- `/city create <название>` — основать город (на своей фракционной территории)
-- `/city claim` / `unclaim` — заклеймить смежный чанк / освободить чанк
-- `/city invite <игрок>` / `join` / `leave` / `kick <игрок>` — состав города *(приглашать можно из **любой** фракции!)*
-- **`/trust <игрок>`** / **`/untrust <игрок>`** (или `/city trust|untrust|trusted`) — полный доступ в городе **без добавления в состав**
-- **`/city deputy add|remove|list`** — заместители мэра (могут клеймить, приглашать, кикать обычных жителей, выдавать `/trust`, менять флаги и ставить `/city sethome`)
-- **`/city flag <pvp|guest_interact|explosions> <on|off>`** — флаги города (PvP, двери/кнопки для гостей, взрывы)
-- `/city sethome` / `/city home` — телепорт домой с кулдауном и **защитой от побега в бою (`combatTagSeconds`)**
-- `/city map` — цветная ASCII мини-карта чанков 9×9
-- `/city border` — подсветка границ города частицами
-- `/city list` / `/city info` / `/city transfer <игрок>` / `/city delete` / `/city bypass`
-
-## Конфиг (`config/factionsmod-common.toml`)
-- `novizna`, `steampunk`, `magic` (кэшируются при загрузке/перезагрузке)
-- `spawnRadius`, `rotationOffset`, `showFactionPrefixInChat`
-- `requireOwnTerritoryForCity`, `requireAdjacentClaim`, `cityHomeCooldownSeconds`, `combatTagSeconds`, `inviteExpireSeconds`
+## Города, дипломатия, роли, флаги и `/trust`
+- `/city create <название>` | `claim` | **`autoclaim`** | `unclaim`
+- `/city invite <игрок>` | `join` | `leave` | `kick <игрок>` *(приглашения из **любой** фракции!)*
+- **`/trust <игрок>`** / **`/untrust <игрок>`** (`/city trust|untrust|trusted`) — полный доступ **без добавления в состав**
+- **`/city deputy add|remove|list`** — заместители мэра
+- **`/city ally|unally|enemy|neutral <город>`** и **`/city diplomacy`** — союзы (без friendly-fire) и враги
+- **`/city flag <pvp|guest_interact|explosions|public_home> <on|off>`**
+- **`/city log`** — журнал событий города и вторжений (последние 20 записей + алерт мэру/замам)
+- `/city sethome` | `/city home` | **`/city warp <город>`** (с кулдауном и защитой от побега в бою)
+- `/city map` (ASCII 9×9: `A` союз, `!` враг, `T` довер.) | `/city border` | `/city list` | `/city info` | `transfer` | `delete`
 
 ## Сборка
-GitHub Actions (вкладка **Actions** → Artifacts → `factions-mod-jar`) или `./gradlew build`.
+GitHub Actions (**Actions** → Artifacts → `factions-mod-jar`) или `./gradlew build`.

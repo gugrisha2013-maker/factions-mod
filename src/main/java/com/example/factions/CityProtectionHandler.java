@@ -123,11 +123,18 @@ public class CityProtectionHandler {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         Entity target = event.getTarget();
 
-        if (target instanceof Player && CityProtection.isPvpBlocked(player.level(), target.blockPosition())
-                && !CityProtection.isBypass(player.getUUID())) {
-            event.setCanceled(true);
-            player.displayClientMessage(Component.literal("В этом городе PvP выключено.").withStyle(ChatFormatting.YELLOW), true);
-            return;
+        if (target instanceof Player && !CityProtection.isBypass(player.getUUID())) {
+            if (CityProtection.isPvpBlocked(player.level(), target.blockPosition())) {
+                event.setCanceled(true);
+                player.displayClientMessage(Component.literal("В этом городе PvP выключено.").withStyle(ChatFormatting.YELLOW), true);
+                return;
+            }
+            if (player.level() instanceof ServerLevel sl
+                    && CityProtection.isAllied(sl, player.getUUID(), target.getUUID())) {
+                event.setCanceled(true);
+                player.displayClientMessage(Component.literal("Нельзя бить союзника!").withStyle(ChatFormatting.AQUA), true);
+                return;
+            }
         }
         if (CityProtection.fightable(target)) return;
         if (CityProtection.deny(player, target.blockPosition())) {

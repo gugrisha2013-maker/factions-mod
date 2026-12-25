@@ -24,12 +24,13 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Единое место правил приватов, флагов города и боевой метки (combat tag).
- * Жители и доверенные игроки (/trust) имеют полный доступ.
+ * Единое место правил приватов, флагов, союзной защиты, combat tag и spy-режима админа.
  */
 public final class CityProtection {
 
     private static final Set<UUID> BYPASS = ConcurrentHashMap.newKeySet();
+    private static final Set<UUID> SPY = ConcurrentHashMap.newKeySet();
+    private static final Set<UUID> AUTOCLAIM = ConcurrentHashMap.newKeySet();
     private static final Map<UUID, Long> COMBAT_TAG_UNTIL = new ConcurrentHashMap<>();
 
     private CityProtection() {}
@@ -40,8 +41,28 @@ public final class CityProtection {
         return true;
     }
 
-    public static boolean isBypass(UUID id) {
-        return BYPASS.contains(id);
+    public static boolean isBypass(UUID id) { return BYPASS.contains(id); }
+
+    public static boolean toggleSpy(UUID id) {
+        if (SPY.remove(id)) return false;
+        SPY.add(id);
+        return true;
+    }
+
+    public static boolean isSpy(UUID id) { return SPY.contains(id); }
+
+    public static boolean toggleAutoClaim(UUID id) {
+        if (AUTOCLAIM.remove(id)) return false;
+        AUTOCLAIM.add(id);
+        return true;
+    }
+
+    public static boolean isAutoClaim(UUID id) { return AUTOCLAIM.contains(id); }
+
+    public static void cleanup(UUID id) {
+        COMBAT_TAG_UNTIL.remove(id);
+        AUTOCLAIM.remove(id);
+        SPY.remove(id);
     }
 
     public static void tagCombat(UUID playerId) {
@@ -71,7 +92,6 @@ public final class CityProtection {
         return CityManager.cityAt(serverLevel, new ChunkPos(pos));
     }
 
-    /** Город в этой точке, если игрок там чужой (не житель, не доверенный, не bypass). Иначе null. */
     public static City foreignCity(ServerPlayer player, BlockPos pos) {
         City city = cityAt(player.level(), pos);
         if (city == null) return null;
@@ -80,7 +100,6 @@ public final class CityProtection {
         return city;
     }
 
-    /** true = действие надо запретить (и игроку уже показано сообщение). */
     public static boolean deny(ServerPlayer player, BlockPos... positions) {
         for (BlockPos pos : positions) {
             City city = foreignCity(player, pos);
@@ -107,14 +126,19 @@ public final class CityProtection {
         return city != null && !city.pvpEnabled;
     }
 
-    /** Жидкость не должна затекать в город извне (и из одного города в другой). */
+    public static boolean isAllied(ServerLevel level, UUID a, UUID b) {
+        City ca = CityManager.cityOf(level, a);
+        City cb = CityManager.cityOf(level, b);
+        if (ca == null || cb == null) return false;
+        return ca != cb && ca.isAlly(cb.name);
+    }
+
     public static boolean fluidBlocked(LevelAccessor level, BlockPos from, BlockPos to) {
         City target = cityAt(level, to);
         if (target == null) return false;
         return cityAt(level, from) != target;
     }
 
-    /** Эти цели можно бить даже в чужом городе (с учётом флага PvP). */
     public static boolean fightable(Entity entity) {
         return entity instanceof Player || entity instanceof Enemy;
     }

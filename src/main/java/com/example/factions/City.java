@@ -3,19 +3,31 @@ package com.example.factions;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.world.level.ChunkPos;
 
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
 public class City {
+    private static final int MAX_LOG_ENTRIES = 20;
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
+
     public final String name;
     public UUID mayor;
     public final Set<Long> claimedChunks = new HashSet<>();
     public final Set<UUID> members = new HashSet<>();
     public final Set<UUID> deputies = new HashSet<>();
     public final Set<UUID> trusted = new HashSet<>();
+    public final Set<String> allies = new HashSet<>();
+    public final Set<String> enemies = new HashSet<>();
+    public final List<String> eventLog = new ArrayList<>();
 
     public boolean hasHome = false;
     public double homeX;
@@ -26,6 +38,7 @@ public class City {
     public boolean pvpEnabled = true;
     public boolean guestInteractEnabled = false;
     public boolean explosionsEnabled = false;
+    public boolean publicHomeEnabled = false;
 
     public City(String name, UUID mayor) {
         this.name = name;
@@ -52,24 +65,26 @@ public class City {
                 || owns(new ChunkPos(pos.x, pos.z - 1));
     }
 
-    public boolean isMember(UUID player) {
-        return members.contains(player);
+    public boolean isMember(UUID player) { return members.contains(player); }
+    public boolean isDeputy(UUID player) { return deputies.contains(player); }
+    public boolean canManage(UUID player) { return mayor.equals(player) || deputies.contains(player); }
+    public boolean isTrusted(UUID player) { return trusted.contains(player); }
+    public boolean isMemberOrTrusted(UUID player) { return members.contains(player) || trusted.contains(player); }
+
+    public boolean isAlly(String otherCityName) {
+        return otherCityName != null && allies.contains(otherCityName.toLowerCase(Locale.ROOT));
     }
 
-    public boolean isDeputy(UUID player) {
-        return deputies.contains(player);
+    public boolean isEnemy(String otherCityName) {
+        return otherCityName != null && enemies.contains(otherCityName.toLowerCase(Locale.ROOT));
     }
 
-    public boolean canManage(UUID player) {
-        return mayor.equals(player) || deputies.contains(player);
-    }
-
-    public boolean isTrusted(UUID player) {
-        return trusted.contains(player);
-    }
-
-    public boolean isMemberOrTrusted(UUID player) {
-        return members.contains(player) || trusted.contains(player);
+    public void addLog(String message) {
+        String entry = "[" + LocalTime.now().format(TIME_FMT) + "] " + message;
+        eventLog.add(entry);
+        while (eventLog.size() > MAX_LOG_ENTRIES) {
+            eventLog.remove(0);
+        }
     }
 
     public void setHome(double x, double y, double z) {
@@ -105,20 +120,33 @@ public class City {
         }
     }
 
+    private static ListTag saveStringCollection(Iterable<String> col) {
+        ListTag list = new ListTag();
+        for (String s : col) list.add(StringTag.valueOf(s));
+        return list;
+    }
+
+    private static void loadStringCollection(CompoundTag tag, String key, java.util.Collection<String> target) {
+        if (!tag.contains(key)) return;
+        ListTag list = tag.getList(key, 8);
+        for (int i = 0; i < list.size(); i++) target.add(list.getString(i));
+    }
+
     public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putString("name", name);
         tag.putUUID("mayor", mayor);
 
         ListTag chunks = new ListTag();
-        for (long c : claimedChunks) {
-            chunks.add(LongTag.valueOf(c));
-        }
+        for (long c : claimedChunks) chunks.add(LongTag.valueOf(c));
         tag.put("chunks", chunks);
 
         tag.put("members", saveUuidSet(members));
         tag.put("deputies", saveUuidSet(deputies));
         tag.put("trusted", saveUuidSet(trusted));
+        tag.put("allies", saveStringCollection(allies));
+        tag.put("enemies", saveStringCollection(enemies));
+        tag.put("eventLog", saveStringCollection(eventLog));
 
         if (hasHome) {
             CompoundTag homeTag = new CompoundTag();
@@ -131,21 +159,23 @@ public class City {
         tag.putBoolean("pvpEnabled", pvpEnabled);
         tag.putBoolean("guestInteractEnabled", guestInteractEnabled);
         tag.putBoolean("explosionsEnabled", explosionsEnabled);
+        tag.putBoolean("publicHomeEnabled", publicHomeEnabled);
         return tag;
     }
 
     public static City load(CompoundTag tag) {
         City city = new City(tag.getString("name"), tag.getUUID("mayor"));
         ListTag chunks = tag.getList("chunks", 4);
-        for (int i = 0; i < chunks.size(); i++) {
-            city.claimedChunks.add(((LongTag) chunks.get(i)).getAsLong());
-        }
+        for (int i = 0; i < chunks.size(); i++) city.claimedChunks.add(((LongTag) chunks.get(i)).getAsLong());
         if (tag.contains("members")) {
             city.members.clear();
             loadUuidSet(tag, "members", city.members);
         }
         loadUuidSet(tag, "deputies", city.deputies);
         loadUuidSet(tag, "trusted", city.trusted);
+        loadStringCollection(tag, "allies", city.allies);
+        loadStringCollection(tag, "enemies", city.enemies);
+        loadStringCollection(tag, "eventLog", city.eventLog);
 
         if (tag.contains("home", 10)) {
             CompoundTag homeTag = tag.getCompound("home");
@@ -154,6 +184,7 @@ public class City {
         if (tag.contains("pvpEnabled")) city.pvpEnabled = tag.getBoolean("pvpEnabled");
         if (tag.contains("guestInteractEnabled")) city.guestInteractEnabled = tag.getBoolean("guestInteractEnabled");
         if (tag.contains("explosionsEnabled")) city.explosionsEnabled = tag.getBoolean("explosionsEnabled");
+        if (tag.contains("publicHomeEnabled")) city.publicHomeEnabled = tag.getBoolean("publicHomeEnabled");
         return city;
     }
 }

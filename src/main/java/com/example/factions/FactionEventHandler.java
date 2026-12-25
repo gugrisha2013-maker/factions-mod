@@ -237,7 +237,7 @@ public class FactionEventHandler {
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         UUID id = event.getEntity().getUUID();
         LAST_BLOCK_MSG_MS.remove(id);
-        CityProtection.clearCombat(id);
+        CityProtection.cleanup(id);
         CityCommands.cleanupPlayer(id);
     }
 
@@ -357,6 +357,27 @@ public class FactionEventHandler {
                             return 1;
                         }))
                     )
+                    .then(Commands.literal("spy").executes(ctx -> {
+                        ServerPlayer admin = ctx.getSource().getPlayerOrException();
+                        boolean on = CityProtection.toggleSpy(admin.getUUID());
+                        ctx.getSource().sendSuccess(() -> Component.literal(
+                                on ? "Шпион-чат (/fc и /cc) ВКЛЮЧЁН." : "Шпион-чат выключен."), false);
+                        return 1;
+                    }))
+                    .then(Commands.literal("event")
+                        .then(Commands.literal("start").executes(ctx -> {
+                            boolean ok = CaptureEventManager.startEvent(ctx.getSource().getServer());
+                            if (!ok) {
+                                ctx.getSource().sendFailure(Component.literal("Событие уже идёт!"));
+                                return 0;
+                            }
+                            return 1;
+                        }))
+                        .then(Commands.literal("stop").executes(ctx -> {
+                            CaptureEventManager.stopEvent(ctx.getSource().getServer(), true);
+                            return 1;
+                        }))
+                    )
                 )
         );
 
@@ -376,7 +397,9 @@ public class FactionEventHandler {
                                 .append(Component.literal(sender.getName().getString() + ": ").withStyle(ChatFormatting.WHITE))
                                 .append(Component.literal(msg).withStyle(ChatFormatting.GRAY));
                         for (ServerPlayer sp : ctx.getSource().getServer().getPlayerList().getPlayers()) {
-                            if (FactionManager.get(sp) == faction) sp.sendSystemMessage(line);
+                            if (FactionManager.get(sp) == faction || CityProtection.isSpy(sp.getUUID())) {
+                                sp.sendSystemMessage(line);
+                            }
                         }
                         return 1;
                     }))
@@ -398,7 +421,9 @@ public class FactionEventHandler {
                                 .append(Component.literal(sender.getName().getString() + ": ").withStyle(ChatFormatting.WHITE))
                                 .append(Component.literal(msg).withStyle(ChatFormatting.GRAY));
                         for (ServerPlayer sp : ctx.getSource().getServer().getPlayerList().getPlayers()) {
-                            if (city.isMember(sp.getUUID())) sp.sendSystemMessage(line);
+                            if (city.isMember(sp.getUUID()) || CityProtection.isSpy(sp.getUUID())) {
+                                sp.sendSystemMessage(line);
+                            }
                         }
                         return 1;
                     }))

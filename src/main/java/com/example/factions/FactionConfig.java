@@ -9,8 +9,8 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Список modid для каждой фракции и правила городов, редактируемые БЕЗ пересборки мода.
- * После первого запуска появится файл config/factionsmod-common.toml.
+ * Список modid для каждой фракции, правила городов и настройки событий.
+ * Редактируется без пересборки в config/factionsmod-common.toml.
  */
 public class FactionConfig {
 
@@ -26,6 +26,9 @@ public class FactionConfig {
     public static final ModConfigSpec.IntValue CITY_HOME_COOLDOWN_SECONDS;
     public static final ModConfigSpec.IntValue COMBAT_TAG_SECONDS;
     public static final ModConfigSpec.IntValue INVITE_EXPIRE_SECONDS;
+    public static final ModConfigSpec.IntValue CAPTURE_INTERVAL_MINUTES;
+    public static final ModConfigSpec.IntValue CAPTURE_RADIUS;
+    public static final ModConfigSpec.IntValue CAPTURE_BUFF_MINUTES;
 
     private static volatile Map<String, Faction> ownerCache = Map.of();
     private static volatile boolean cacheLoaded = false;
@@ -77,16 +80,30 @@ public class FactionConfig {
                 .define("requireAdjacentClaim", true);
 
         CITY_HOME_COOLDOWN_SECONDS = builder
-                .comment("Кулдаун телепортации /city home в секундах")
+                .comment("Кулдаун телепортации /city home и /city warp в секундах")
                 .defineInRange("cityHomeCooldownSeconds", 60, 0, 3600);
 
         COMBAT_TAG_SECONDS = builder
-                .comment("Задержка на /city home после PvP-удара (в секундах)")
+                .comment("Задержка на /city home и /city warp после PvP-удара (в секундах)")
                 .defineInRange("combatTagSeconds", 10, 0, 120);
 
         INVITE_EXPIRE_SECONDS = builder
                 .comment("Время жизни приглашения в город (в секундах)")
                 .defineInRange("inviteExpireSeconds", 300, 30, 3600);
+        builder.pop();
+
+        builder.push("capture_event");
+        CAPTURE_INTERVAL_MINUTES = builder
+                .comment("Интервал автозапуска события «Захват маяка» в минутах (0 = только вручную админом)")
+                .defineInRange("captureIntervalMinutes", 60, 0, 1440);
+
+        CAPTURE_RADIUS = builder
+                .comment("Радиус точки захвата в блоках")
+                .defineInRange("captureRadius", 12, 4, 40);
+
+        CAPTURE_BUFF_MINUTES = builder
+                .comment("Длительность победного баффа фракции в минутах")
+                .defineInRange("captureBuffMinutes", 15, 1, 120);
         builder.pop();
 
         SPEC = builder.build();
@@ -120,7 +137,6 @@ public class FactionConfig {
         int colon = registryId.indexOf(':');
         String namespace = (colon >= 0 ? registryId.substring(0, colon) : registryId).toLowerCase(Locale.ROOT);
 
-        // Любой ещё не внесённый в конфиг create-аддон считается стимпанком.
         if (namespace.startsWith("create")) return Faction.STEAMPUNK;
 
         if (!cacheLoaded) rebuildCache();
