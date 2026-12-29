@@ -266,7 +266,7 @@ public class FactionEventHandler {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         Faction f = FactionManager.get(player);
         if (f == null) return;
-        event.setDisplayName(Component.literal("[" + f.displayName + "] ").withStyle(f.color)
+        event.setDisplayname(Component.literal("[" + f.displayName + "] ").withStyle(f.color)
                 .append(Component.literal(player.getGameProfile().getName()).withStyle(ChatFormatting.WHITE)));
     }
 
